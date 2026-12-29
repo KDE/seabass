@@ -794,6 +794,14 @@ ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
 void MetadataRestoreProposal::leaveOutUnread(const std::vector<std::string> &formats)
 {
     librariesUnread.insert(formats.begin(), formats.end());
+    const auto &rows = stickTrack.catalogRows;
+    if (librariesUnread.count("onelibrary") != 0
+        && std::any_of(rows.begin(), rows.end(), [](const CatalogRowRef &row) { return row.format == "rekordbox"; })) {
+        ratingOffered = ratingUnsure = false;
+        rating.reset();
+        commentOffered = commentUnsure = false;
+        comment.clear();
+    }
 }
 
 bool MetadataRestoreProposal::orderUnknown() const

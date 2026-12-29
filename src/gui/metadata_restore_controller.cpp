@@ -447,7 +447,8 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
                 proposal.keepNewerCuesElsewhere();
             }
         }
-        // Nothing left to offer where rekordbox's other library has cues.
+        // Nothing left to offer where rekordbox's other library has cues, or
+        // the rating was all and OneLibrary could not be read.
         std::erase_if(result.proposals, [](const auto &proposal) { return !proposal.offersAnything(); });
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;

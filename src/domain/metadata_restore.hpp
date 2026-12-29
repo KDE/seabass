@@ -280,7 +280,9 @@ struct MetadataRestoreProposal
     // The libraries on the stick that could not be read, by format (#661).
     std::set<std::string> librariesUnread;
     // Takes them in; call once, after planMetadataRestore(), which sees only
-    // the rows that did read.
+    // the rows that did read. With OneLibrary among them a track DeviceLibrary
+    // lists is offered no rating and no comment: they go into OneLibrary too,
+    // over its own, should it be readable again at the save.
     void leaveOutUnread(const std::vector<std::string> &formats);
     // Whether one of them may have something newer than what is offered here.
     // Listed, and for the person to tick: Select All leaves it.

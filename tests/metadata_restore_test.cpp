@@ -1893,6 +1893,20 @@ int main()
             assert(!gone.any() && !gone.orderUnknown && "with nothing seen to go, and for its own reason");
         }
 
+        // OneLibrary: what goes into DeviceLibrary goes into it too, over a
+        // rating and a comment nobody saw.
+        const MetadataRestoreProposal one = planned({"rekordbox", "engine"}, {"onelibrary"});
+        assert(one.cuesOffered && one.cannotCompare());
+        assert(!one.ratingOffered && !one.rating && !one.commentOffered && one.comment.empty());
+        const MetadataRestoreProposal enginesOwn = planned({"engine"}, {"onelibrary"});
+        assert(enginesOwn.ratingOffered && enginesOwn.commentOffered && enginesOwn.cannotCompare());
+
+        Track rated = stored;
+        rated.cues.clear();
+        auto nothingLeft = planMetadataRestore({onStick({"rekordbox"})}, {rated}, StickWrittenRecently);
+        assert(nothingLeft.size() == 1);
+        nothingLeft[0].leaveOutUnread({"onelibrary"});
+        assert(!nothingLeft[0].offersAnything() && !nothingLeft[0].cannotCompare());
         std::cout << "case library unread (listed as not to be compared, never a gap) OK\n";
     }
 

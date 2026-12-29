@@ -494,12 +494,17 @@ Page {
                 }
                 const one = names.length === 1;
                 const joined = one ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+                const noRatings = controller.catalogsUnreadable.indexOf("onelibrary") >= 0
+                    && controller.catalogsUnreadable.indexOf("rekordbox") < 0;
                 return (one ? "One library on this stick could not be read: "
                             : "Some libraries on this stick could not be read: ")
                      + joined + ". Tracks only " + (one ? "it lists" : "they list") + " are missing from the list below. "
                      + (one ? "It" : "They") + " may have newer cues, ratings or comments than the backup, so Select All "
                      + "leaves the tracks for you to decide. Restoring one writes only to the libraries that could be "
                      + "read, and they may then differ from " + joined + "."
+                     + (noRatings ? " Ratings and comments of tracks in " + FormatLabels.label("rekordbox")
+                                    + " are not offered, as they would go into " + FormatLabels.label("onelibrary")
+                                    + " too." : "")
                      + "\nClose any other program that uses the stick, then open this page again. If " + joined
                      + (one ? " is" : " are") + " damaged, restore the stick from a backup or create "
                      + (one ? "that library" : "those libraries") + " again first, then use Sync.";
