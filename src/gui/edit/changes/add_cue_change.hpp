@@ -23,7 +23,7 @@ class AddCueChange : public PendingChange
 public:
     AddCueChange(QString format, QString path, QString sourceId, double positionMs, QString kind, int hotCueNumber,
                  QString color, QString comment, bool isLoop, double loopEndMs, QString trackTitle,
-                 QString trackFilePath = {});
+                 QString trackFilePath = {}, bool padWasFree = false);
 
     // The id of one staged on hot cue pad `pad` of a library's track.
     static QString idForPad(const QString &format, const QString &path, const QString &sourceId, int pad);
@@ -40,6 +40,11 @@ public:
     // What the page shows for this staged cue, so it can draw the marker
     // before the save runs.
     QVariantMap summary() const;
+
+    // The page showed the hot cue's pad without a cue: one it holds at Save
+    // was set on a player meanwhile, and is not replaced (#626). False when
+    // the page showed one there, to be replaced, or does not say.
+    bool padWasFree() const { return m_padWasFree; }
 
     ChangeOutcome apply(SaveContext &ctx) override;
 
@@ -67,6 +72,7 @@ private:
     double m_loopEndMs;
     QString m_trackTitle;
     QString m_trackFilePath;  // as the page showed it; empty: not known
+    bool m_padWasFree;
 };
 
 }  // namespace seabass::gui

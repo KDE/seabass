@@ -1401,7 +1401,8 @@ Pane {
                             isHot ? "hot" : "memory", hotCueNumberSpin.value,
                             isLoop ? "#3daee9" : (isHot ? "#ffcc00" : "#00a5e3"), cueCommentField.text,
                             isLoop, isLoop ? panel.cueTimelinePosition(panel.pendingLoopEndMs) : 0,
-                            panel.trackTitle, panel.trackFilePath);
+                            panel.trackTitle, panel.trackFilePath,
+                            !panel.trackCues.some((c) => c.kind === "hot" && c.hotCueNumber === hotCueNumberSpin.value));
                     }
                 }
             }

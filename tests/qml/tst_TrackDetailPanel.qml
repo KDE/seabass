@@ -418,9 +418,9 @@ TestCase {
             const panel = createTemporaryObject(panelComponent, testCase, {
                 addCueController: {statusMessage: "", errorMessage: "", busy: false, calls: [],
                                    addCue: function(format, path, id, positionMs, kind, slot, color, comment,
-                                                    isLoop, loopEndMs, title, file) {
+                                                    isLoop, loopEndMs, title, file, padWasFree) {
                                        this.calls.push({positionMs: positionMs, isLoop: isLoop,
-                                                        loopEndMs: loopEndMs, file: file});
+                                                        loopEndMs: loopEndMs, file: file, padWasFree: padWasFree});
                                    }},
                 playbackController: createTemporaryObject(realPlayerComponent, testCase),
                 format: data.format,
@@ -445,6 +445,7 @@ TestCase {
             const staged = panel.addCueController.calls;
             compare(staged.length, 2);
             compare(staged[0].file, delegate.filePath, "with the file shown, so that Save puts it onto no other (#626)");
+            verify(staged[0].padWasFree, "and that its pad was free");
 
             const shift = data.shift >= 0 ? data.shift : staged[0].positionMs - 5000;
             if (data.shift < 0) {

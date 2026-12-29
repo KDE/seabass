@@ -703,6 +703,29 @@ void rowIsAnotherSongNow()
     checkPad(lib, "Untold", 2, 48000.0, "a cue staged without a file lands as before");
 }
 
+// A pad that was free on the page and has a cue at Save, set on a player
+// meanwhile (#626): that one stays. A cue the page showed is replaced.
+void padTakenSinceThePage()
+{
+    const Library lib = makeLibrary("pad_taken", {{"Taken", File::At48k, 48000.0, {{2, 96000.0}}},
+                                                  {"Replace", File::At48k, 48000.0, {{2, 96000.0}}},
+                                                  {"Free", File::At48k, 48000.0, {{1, 48000.0}}}});
+    const auto taken = stored(lib, "Taken");
+    const auto on = [&](const std::string &title, bool wasFree) {
+        return std::make_shared<gui::AddCueChange>(
+            QStringLiteral("engine"), lib.path(), QString::fromStdString(lib.id(title)), 3000.0, QStringLiteral("hot"), 2,
+            QString(), QString(), false, 0.0, QString::fromStdString(title), QString(), wasFree);
+    };
+    const auto change = on("Taken", true);
+    const auto result = save(lib, {change, on("Replace", false), on("Free", true)}, "a pad taken since the page");
+    check(stored(lib, "Taken") == taken, "the cue set meanwhile stays");
+    check(result.leftAloneIds == QStringList{change->id()} && change->notesWhyLeftAlone(), "that track is left alone");
+    check(notesSay(result, {"\"Taken\" was left alone", "pad 2 now", "choose again"}),
+          "the summary says why and what to do: " + notesOf(result));
+    checkPad(lib, "Replace", 2, 144000.0, "a cue the page showed is replaced");
+    checkPad(lib, "Free", 2, 144000.0, "a free pad gets its cue");
+}
+
 // Read from the app's catalog, scanned while the file could not be read.
 void addCueAfterTheFileCameBack()
 {
@@ -1377,6 +1400,7 @@ int main(int argc, char **argv)
         {"Add Cue on a scratch copy", addCuesOnAScratchCopy},
         {"Add Cue after a guess", addCueAfterTheFileCameBack},
         {"a row that is another song now", rowIsAnotherSongNow},
+        {"a pad taken since the page", padTakenSinceThePage},
         {"Restore Metadata after a guess", restoreAfterTheFileCameBack},
         {"Restore Metadata of a cue the row has", restoreOfACueTheRowHas},
         {"a cue out without a rate", removeWithoutARate},

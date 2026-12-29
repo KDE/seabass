@@ -43,7 +43,7 @@ QString formatPosition(double positionMs)
 
 AddCueChange::AddCueChange(QString format, QString path, QString sourceId, double positionMs, QString kind,
                             int hotCueNumber, QString color, QString comment, bool isLoop, double loopEndMs,
-                            QString trackTitle, QString trackFilePath)
+                            QString trackTitle, QString trackFilePath, bool padWasFree)
     : m_format(std::move(format)),
       m_path(std::move(path)),
       m_sourceId(std::move(sourceId)),
@@ -55,7 +55,8 @@ AddCueChange::AddCueChange(QString format, QString path, QString sourceId, doubl
       m_isLoop(isLoop),
       m_loopEndMs(loopEndMs),
       m_trackTitle(std::move(trackTitle)),
-      m_trackFilePath(std::move(trackFilePath))
+      m_trackFilePath(std::move(trackFilePath)),
+      m_padWasFree(padWasFree)
 {
 }
 
@@ -240,6 +241,20 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         noteDamagedCueFiles(ctx, track->title.empty() ? track->filename : track->title, m_format.toStdString(), id,
                             "add-cue");
         return ChangeOutcome::leaveAlone();
+    }
+
+    if (m_padWasFree && m_kind == "hot"
+        && std::any_of(track->cues.begin(), track->cues.end(), [&](const domain::CuePoint &c) {
+               return c.kind == domain::CuePoint::Kind::Hot && c.hotCueNumber == m_hotCueNumber;
+           })) {
+        ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone: %2 has a cue point on pad %3 now, which was free when you "
+                                          "added this one. Open Browse Library again, look at the track, then choose again.")
+                               .arg(QString::fromStdString(track->title.empty() ? track->filename : track->title),
+                                    formatLabel(m_format.toStdString()), QString::number(m_hotCueNumber)));
+        ctx.log().record("add-cue: left " + m_format.toStdString() + " track id=" + id + " alone: pad "
+                         + std::to_string(m_hotCueNumber) + " was free when the cue was added and holds one now");
+        m_notedWhyLeftAlone = true;
+        return ChangeOutcome::leaveAlone(LeftAloneReason::ChangedSinceStaged);
     }
 
     domain::CuePoint newCue;
