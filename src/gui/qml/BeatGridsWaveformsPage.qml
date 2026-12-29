@@ -409,7 +409,14 @@ Page {
                         }
                         return sum + optionsRow.spacing * Math.max(0, optionsRow.children.length - 1);
                     }
-                    readonly property bool oneLine: width >= boxesWidth + columnSpacing + actionsRow.implicitWidth
+                    readonly property real pickerWidth: Theme.snap(Math.max(Theme.scaled(180), Math.min(Theme.scaled(280), root.columnWidth * 0.25)))
+                    // Asked of the page and the controls, not of this row's
+                    // width or of what the row inside it asks for: those come
+                    // while they are laid out, and columns that change then
+                    // are not laid out again. The actions stood over the row
+                    // below (#616).
+                    readonly property bool oneLine: root.columnWidth >= boxesWidth + columnSpacing + pickerWidth
+                        + actionsRow.spacing + stageButton.implicitWidth
                     columns: oneLine ? 2 : 1
 
                     Flow {
@@ -478,7 +485,7 @@ Page {
                         Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                         // On a page too narrow even for the actions, the
                         // combo gives way.
-                        Layout.maximumWidth: controlsRow.width
+                        Layout.maximumWidth: root.columnWidth
                         // As wide as it asks beside the boxes; across the
                         // row under them, so Stage ends on the right line.
                         Layout.fillWidth: !controlsRow.oneLine
@@ -490,9 +497,12 @@ Page {
                         PlaylistPickerCombo {
                             id: playlistPicker
                             objectName: "playlistPicker"
-                            Layout.preferredWidth: Theme.snap(Math.max(Theme.scaled(180), Math.min(Theme.scaled(280), controlsRow.width * 0.25)))
+                            Layout.preferredWidth: controlsRow.pickerWidth
                             Layout.alignment: Qt.AlignVCenter
-                            Layout.minimumWidth: 0
+                            // Fill, or its preferred width would be its least.
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: Theme.scaled(80)
+                            Layout.maximumWidth: Layout.preferredWidth
                             model: root.playlistPickerModel
                             currentIndex: root.controller.shownPlaylist.length === 0 ? 0
                                 : root.controller.playlistNames.indexOf(root.controller.shownPlaylist) + 1
@@ -716,12 +726,17 @@ Page {
                 }
 
                 // The way back from a copy, for the ticked tracks: two
-                // secondary actions, on the right.
-                RowLayout {
+                // secondary actions, on the right, or below the note where
+                // that gets too little room beside them (#616).
+                GridLayout {
+                    id: engineAnalysisRow
                     objectName: "engineAnalysisRow"
+                    readonly property bool fits: root.columnWidth >= Theme.scaled(200) + columnSpacing + engineActions.oneLineWidth
                     Layout.fillWidth: true
                     visible: root.usable && root.controller.tickedCount > 0
-                    spacing: Theme.rowSpacing
+                    columns: fits ? 2 : 1
+                    columnSpacing: Theme.rowSpacing
+                    rowSpacing: Theme.tightSpacing
                     // A note beside the two actions: it folds away with the
                     // explanation when the list is scrolled, the actions stay.
                     Label {
@@ -738,25 +753,30 @@ Page {
                         font.pointSize: Theme.fontSmall
                         text: root.controller.engineAnalysisText
                     }
-                    Button {
-                        objectName: "restoreButton"
-                        text: "Restore Engine's Analysis"
-                        enabled: !root.staged && root.controller.canRestore && !root.stickReadOnly
-                            && !editHost.blockedByOtherPage
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Stage putting back the player's own analysis, kept on the stick when a "
-                            + "copy replaced it, for every ticked track that has it; Save writes it"
-                        onClicked: root.controller.stageRestore()
-                    }
-                    Button {
-                        objectName: "letPlayerAnalyseButton"
-                        text: "Let the Player Analyse Again"
-                        enabled: !root.staged && root.controller.canLetPlayerAnalyse && !root.stickReadOnly
-                            && !editHost.blockedByOtherPage
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Stage marking every ticked track the player has analysed so that it "
-                            + "analyses it anew when it is next loaded; Save writes it"
-                        onClicked: root.controller.stageLetPlayerAnalyse()
+                    WrappingRow {
+                        id: engineActions
+                        Layout.fillWidth: !engineAnalysisRow.fits
+                        Layout.preferredWidth: oneLineWidth
+                        Button {
+                            objectName: "restoreButton"
+                            text: "Restore Engine's Analysis"
+                            enabled: !root.staged && root.controller.canRestore && !root.stickReadOnly
+                                && !editHost.blockedByOtherPage
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Stage putting back the player's own analysis, kept on the stick when a "
+                                + "copy replaced it, for every ticked track that has it; Save writes it"
+                            onClicked: root.controller.stageRestore()
+                        }
+                        Button {
+                            objectName: "letPlayerAnalyseButton"
+                            text: "Let the Player Analyse Again"
+                            enabled: !root.staged && root.controller.canLetPlayerAnalyse && !root.stickReadOnly
+                                && !editHost.blockedByOtherPage
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Stage marking every ticked track the player has analysed so that it "
+                                + "analyses it anew when it is next loaded; Save writes it"
+                            onClicked: root.controller.stageLetPlayerAnalyse()
+                        }
                     }
                 }
             }

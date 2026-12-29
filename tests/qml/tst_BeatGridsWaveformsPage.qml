@@ -2105,7 +2105,8 @@ TestCase {
         waitSettled(o.c);
         const ticked = ["introLabel", "gridsCheckBox", "waveformsCheckBox", "overwriteCheckBox", "playlistPicker",
                         "stageButton", "selectAllButton", "selectUneditedButton", "selectUnanalysedButton",
-                        "selectNoneButton", "summaryLabel", "tickedPlaylistsLabel"];
+                        "selectNoneButton", "summaryLabel", "tickedPlaylistsLabel", "engineAnalysisLabel",
+                        "restoreButton", "letPlayerAnalyseButton"];
         const row = findChild(o.page.header, "selectRow");
         for (const staged of [false, true]) {
             const names = staged ? ticked.concat(["stagedNote"]) : ticked;
