@@ -31,6 +31,7 @@
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "infrastructure/track_import/stick_import_marks.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 
@@ -1388,15 +1389,44 @@ QString EditSessionRegistry::strongStickIdentityAt(const QString &stickRoot)
     return probed.strong ? probed.id : QString();
 }
 
+namespace
+{
+application::StickIdentity asStickIdentity(const EditSessionRegistry::ProbedIdentity &probed)
+{
+    application::StickIdentity identity;
+    if (probed.strong) {
+        identity.filesystemUuid = probed.id.toStdString();
+        identity.hardwareSerial = probed.serial.toStdString();
+    }
+    return identity;
+}
+}  // namespace
+
+application::StickIdentity EditSessionRegistry::freshStickIdentityAt(const QString &stickRoot)
+{
+    if (stickRoot.isEmpty()) {
+        return {};
+    }
+    if (const auto &probe = stickIdentityProbe()) {
+        return asStickIdentity(probe(stickRoot));
+    }
+    const auto sticks = infrastructure::media::createRemovableMediaLocator()->detect();
+    const std::string root = stickRoot.toStdString();
+    // The exact spelling first, as in MediaController::lastKnownIdentity().
+    for (const bool exact : {true, false}) {
+        for (const application::DetectedStick &stick : sticks) {
+            if (stick.mounted && (exact ? stick.mountPoint == root : application::samePath(stick.mountPoint, root))) {
+                return stick.identity;
+            }
+        }
+    }
+    return {};
+}
+
 application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &stickRoot) const
 {
     if (const auto &probe = stickIdentityProbe(); probe && !stickRoot.isEmpty()) {
-        application::StickIdentity identity;
-        if (const ProbedIdentity probed = probe(stickRoot); probed.strong) {
-            identity.filesystemUuid = probed.id.toStdString();
-            identity.hardwareSerial = probed.serial.toStdString();
-        }
-        return identity;
+        return asStickIdentity(probe(stickRoot));
     }
     if (stickRoot.isEmpty() || !m_mediaController) {
         return {};

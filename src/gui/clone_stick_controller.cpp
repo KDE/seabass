@@ -124,6 +124,28 @@ infrastructure::system::StickHardwareInfo readSourceStick(const QString &root, c
     }
     return infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
 }
+
+// Why nothing may be written to the stick that is at the target's place now:
+// a copy with nothing left over deletes what the source does not have, so
+// not onto a stick that was put there after the target was picked (#626),
+// nor onto one that can't be told to be the one that was.
+QString targetRefusal(const application::StickIdentity &picked, const application::StickIdentity &there,
+                      const QString &label)
+{
+    const QString name = label.isEmpty() ? QStringLiteral("the USB stick you picked") : QStringLiteral("USB stick ") + label;
+    if (picked.isAnotherThan(there)) {
+        return QStringLiteral("Another stick is where %1 was. The target was not touched. Put %1 back in and start "
+                              "again, or go back to the stick list and pick the stick that is there.")
+            .arg(name);
+    }
+    if (picked.isInDoubtAgainst(there)) {
+        return QStringLiteral("Seabass could not make sure that the stick that is there now is %1. The target was not "
+                              "touched. Go back to the stick list, plug the stick in again if it is not listed, and "
+                              "start from there.")
+            .arg(name);
+    }
+    return {};
+}
 }  // namespace
 
 void CloneStickController::setStickReaderForTesting(StickReader reader)
@@ -189,6 +211,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     m_sourceIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_sourceRoot);
     m_halfRestoredConfirmedFor.clear();
     m_targetIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_targetRoot);
+    m_target = EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
     m_shownArchivePath = m_archivePath;
     // Other sticks now: what waited for the old ones to come back is off.
@@ -466,6 +489,13 @@ void CloneStickController::start(bool exact)
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true);
         return;
     }
+    if (const QString refusal =
+            targetRefusal(m_target, EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot), m_targetLabel);
+        !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        emit actionFeedback(refusal, true);
+        return;
+    }
     if (askIfHalfRestored()) {
         return;
     }
@@ -553,6 +583,12 @@ void CloneStickController::start(bool exact)
             },
             Qt::QueuedConnection);
     };
+    // On the worker, asked of the system itself: the list may not have heard yet.
+    const auto targetRefusalNow = [picked = m_target, root = m_targetRoot, label = m_targetLabel] {
+        return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(root), label);
+    };
+    options.targetRefusal = [targetRefusalNow] { return targetRefusalNow().toStdString(); };
+    options.targetIdentity = m_targetIdAtRead.toStdString();
     const QString sourceLabel = m_sourceLabel;
     const QString sourceRoot = m_sourceRoot;
     const QString rekordboxPath = m_sourceRekordboxPath;
@@ -560,9 +596,13 @@ void CloneStickController::start(bool exact)
     // Awake for the whole copy: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Copying a DJ library to a USB stick"));
     m_runWatcher.setFuture(
-        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath, flushKey, targetRoot]() mutable {
+        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath, flushKey, targetRoot,
+                           targetRefusalNow]() mutable {
         auto result = std::make_shared<RunResult>();
         result->refusal = refuseIfDjSoftwareRunning();
+        if (result->refusal.isEmpty()) {
+            result->refusal = targetRefusalNow();
+        }
         if (!result->refusal.isEmpty()) {
             return result;
         }
@@ -659,7 +699,12 @@ void CloneStickController::onRunFinished()
     using Status = application::CloneStickOutcome::Status;
     if (thrown.isEmpty() && result) {
         const Status status = result->outcome.status;
-        const bool nothingWritten = !result->refusal.isEmpty() || status == Status::Refused
+        // Refused after the backup step (another target by then): that step
+        // has written its archive.
+        const bool archiveOnAStick = m_archiveOnSource || m_archiveOnTarget;
+        const bool nothingWritten = !result->refusal.isEmpty()
+                                    || (status == Status::Refused
+                                        && !(archiveOnAStick && result->outcome.backupStatus == BackupOutcomeStatus::Complete))
                                     || (status == Status::BackupIncomplete && !m_archiveOnSource && !m_archiveOnTarget)
                                     || (status == Status::Cancelled && !result->outcome.restoreStarted && !m_archiveOnSource
                                         && !m_archiveOnTarget);

@@ -863,7 +863,8 @@ ApplicationWindow {
                 continue;
             }
             for (const path of [page.rekordboxPath, page.enginePath, page.pioneerRoot, page.targetRekordboxPath,
-                                page.targetEnginePath, page.sourceRekordboxPath, page.sourceEnginePath]) {
+                                page.targetEnginePath, page.targetMountPoint, page.sourceRekordboxPath,
+                                page.sourceEnginePath]) {
                 if (typeof path === "string" && path.length > 0) {
                     pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path)});
                 }

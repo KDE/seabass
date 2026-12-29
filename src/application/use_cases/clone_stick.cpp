@@ -57,6 +57,7 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.archivePath = options.backup.archivePath;
     restore.targetRoot = options.targetRoot;
     restore.exact = options.exact;
+    restore.targetIdentity = options.targetIdentity;
     restore.onFlushFailed = options.onFlushFailed;
     restore.onFirstWrite = options.onFirstWrite;
     restore.onPulledWhileWriting = options.onPulledWhileWriting;
@@ -192,6 +193,14 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         outcome.status = CloneStickOutcome::Status::BackupIncomplete;
         outcome.message = "The backup step did not capture the library: " + backup.message + " The target was not touched.";
         return outcome;
+    }
+
+    if (options.targetRefusal) {
+        if (const std::string refusal = options.targetRefusal(); !refusal.empty()) {
+            outcome.status = CloneStickOutcome::Status::Refused;
+            outcome.message = refusal;
+            return outcome;
+        }
     }
 
     outcome.restoreStarted = true;

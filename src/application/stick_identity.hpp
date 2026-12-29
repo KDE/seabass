@@ -171,6 +171,20 @@ struct StickIdentity
         return !filesystemUuid.empty() && !other.filesystemUuid.empty() && filesystemUuid != other.filesystemUuid;
     }
 
+    // Whether the two can't be told to be one stick or two: a number is
+    // known, but none that both have. Before something is deleted, that is
+    // no better than another stick. Two without any number are not in
+    // doubt here: there is nothing to compare, at any time.
+    bool isInDoubtAgainst(const StickIdentity &other) const
+    {
+        if (!explicitLibraryId.empty() || !other.explicitLibraryId.empty()) {
+            return false;
+        }
+        const bool comparable = (!hardwareSerial.empty() && !other.hardwareSerial.empty())
+                                || (!filesystemUuid.empty() && !other.filesystemUuid.empty());
+        return !comparable && (hasNumber() || other.hasNumber());
+    }
+
     // A library id as a safe file name: letters, digits, '-', '_' and '.'
     // survive; everything else becomes '_'. Never empty for a non-empty
     // input.

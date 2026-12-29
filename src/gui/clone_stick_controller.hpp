@@ -17,6 +17,7 @@
 #include "gui/async_request.hpp"
 #include "gui/transfer_keep_alive.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/stick_identity.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "domain/transfer_estimate.hpp"
 #include "gui/edit/direct_write_hold.hpp"
@@ -197,6 +198,9 @@ private:
     QString m_targetRoot;
     QString m_sourceIdAtRead;  // strongStickIdentityAt of each root when configured
     QString m_targetIdAtRead;
+    // All that was known of the target when it was picked: its USB serial
+    // too, for an exact copy of it in its place (#626).
+    application::StickIdentity m_target;
     DirectWriteHold m_writeHold;
     // The source's strong id once "Copy Anyway" was answered for it.
     QString m_halfRestoredConfirmedFor;
