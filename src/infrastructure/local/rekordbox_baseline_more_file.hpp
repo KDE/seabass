@@ -171,7 +171,9 @@ struct BaselineMoreReading
         return companion == File::Read && (!line.bound || boundLinesCount());
     }
     // Whether the known `kind` is recorded at all (its binding is the
-    // kind's: g bound, d free). An unknown kind is never recorded.
+    // kind's: g bound, d free). An unknown kind is never recorded, nor are
+    // the tags' here: a companion without them does not say "no tags"
+    // (domain::RecordedMyTags::recorded).
     bool kindRecorded(std::string_view kind) const;
     // The lines of `kind` that count.
     std::vector<BaselineMoreLine> countedLines(std::string_view kind) const;
@@ -386,7 +388,7 @@ struct TagsAfterCommit;  // recorded_my_tags.hpp
 //
 // `tags`: a Sync's My Tags (#369), written with the genres in one write, or
 // not at all like them. Null for every other save, which leaves the tags
-// recorded as they are.
+// recorded as they are, but for the files the record does not list any more.
 bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const CountedGenres &counted,
                            const GenresAfterCommit &after, const std::function<void(const std::string &)> &beforeWrite,
                            std::string *error, std::string *note = nullptr, const TagsAfterCommit *tags = nullptr);

@@ -1294,6 +1294,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                                       "Sync after %2 Export asks about them.")
                                            .arg(QString::fromStdString(e.what()),
                                                 productName(domain::product_names::kRekordbox));
+            } catch (...) {
+                ctx.log().record("save: My Tags not read back");
+                afterCommitWarnings << QStringLiteral("The My Tags of this save could not be read back. The next Sync "
+                                                      "after %1 Export asks about them.")
+                                           .arg(productName(domain::product_names::kRekordbox));
             }
         }
         qCInfo(lcSave) << "loop: after-commit hooks";

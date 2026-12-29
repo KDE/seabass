@@ -22,6 +22,12 @@
 //  6. Lines not to be believed.
 //  7. What the writer refuses, writing nothing.
 //  8. A companion of a newer Seabass is left as it is, and no change begins.
+//  9. A file deleted takes its line along, also with the next record alone:
+//     imported again at the path, it is not recorded.
+// 10. The Sync after a save that was cut off carries nothing it did not agree
+//     on, or its own record would make the open ones look settled.
+// 11. A file agreed on under another spelling is forgotten, unless the stick
+//     has both spellings as two files.
 
 #include "infrastructure/local/recorded_my_tags.hpp"
 
@@ -41,6 +47,7 @@
 #include "domain/recorded_my_tags.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/local/gzip_text.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
@@ -318,6 +325,53 @@ int main()
         require(rewriteRecordedGenres(root, countedGenres(root), {}, NoHook, &error, &note, &after) && !note.empty(),
                 "8: left alone, with a note: " + error);
         require(bytesOf(companionOf(root)) == before, "8: the file is as it was");
+    }
+
+    {
+        const fs::path root = freshStick("deleted");
+        const TagsAfterCommit after = wholeSync();
+        save(root, 1, all, {}, &after);
+        require(noteTracksDeleted(root, {{"2026-12-29", "A", "B", 1.0, One}}, NoHook, &error), "9: " + error);
+        require(!tagsOf(root, One) && tagsOf(root, Two) == Tags{} && tagsOf(root, Decomposed) == Tags{Odd},
+                "9: its line went, the others stay");
+        // Two is gone by another hand: an ordinary save records without it.
+        save(root, 2, {One, Composed, Decomposed}, {{oneTrack, "Techno"}}, nullptr);
+        save(root, 3, all, {{oneTrack, "Techno"}}, nullptr);
+        require(!tagsOf(root, One) && !tagsOf(root, Two), "9: both back at their paths, neither recorded");
+        require(tagsOf(root, Composed) == Tags{House} && recordedMyTags(root).vocabulary == Vocabulary,
+                "9: the rest is as it was");
+        require(!readRekordboxBaselineMore(root).kindRecorded("m"), "9: a companion alone does not say the tags are recorded");
+    }
+
+    {
+        const fs::path root = freshStick("open after a cut");
+        const TagsAfterCommit first = wholeSync();
+        save(root, 1, all, {}, &first);
+        require(noteTagsBeingWritten(root, NoHook, &error), "10: " + error);
+        TagsAfterCommit second;
+        second.agreed = {{One, {House}}};
+        second.afterInterrupted = recordedMyTags(root).interrupted;
+        save(root, 2, all, {}, &second);
+        require(tagsOf(root, One) == Tags{House} && !tagsOf(root, Two) && !tagsOf(root, Composed),
+                "10: what is still open is not recorded");
+        require(!recordedMyTags(root).interrupted && recordedMyTags(root).vocabulary == Vocabulary, "10: and w is gone");
+    }
+
+    {
+        const fs::path root = freshStick("spelled");
+        const TagsAfterCommit first = wholeSync();
+        save(root, 1, all, {}, &first);
+        TagsAfterCommit second;
+        second.agreed = {{"Contents/ONE.mp3", {}}, {Composed, {}}};
+        second.apartPaths = {Composed, Decomposed};
+        save(root, 2, all, {}, &second);
+        require(!tagsOf(root, One), "11: agreed as ONE.mp3, so what One.mp3 had may no longer hold");
+        require(tagsOf(root, Composed) == Tags{} && tagsOf(root, Decomposed) == Tags{Odd}, "11: the twin keeps its own");
+        TagsAfterCommit third;
+        third.agreed = {{Composed, {House}}};
+        save(root, 3, all, {}, &third);
+        require(!tagsOf(root, Decomposed), "11: not told apart, the other spelling is forgotten");
+        require(tagsOf(root, Two) == Tags{}, "11: a file nobody spoke of is carried");
     }
 
     std::cout << "recorded_my_tags_test: all passed\n";

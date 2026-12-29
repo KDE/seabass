@@ -239,7 +239,7 @@ bool BaselineMoreReading::kindRecorded(std::string_view kind) const
     if (kind == GenreKind) {
         return boundLinesCount();
     }
-    if (kind == DeletedKind || kind == MyTagsKind || kind == MyTagVocabularyKind) {
+    if (kind == DeletedKind) {
         return companion == File::Read;
     }
     return false;
@@ -655,12 +655,24 @@ bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const Counted
         }
         std::vector<BaselineMoreKind> kinds;
         kinds.push_back({std::string(GenreKind), genreLines(genres)});
+        // The tags' lines are free, so the new record did not touch them.
+        const BaselineMoreReading there = readRekordboxBaselineMore(stickRoot, hash, std::string());
+        if (there.companionUnreadable) {
+            // Taken for a file without them, all that is carried would go.
+            *error = "the companion could not be read (" + there.error + ")";
+            return false;
+        }
         if (tags != nullptr) {
-            // Free lines, so the new record did not touch them. One that
-            // cannot be read here is refused by the writer.
-            for (BaselineMoreKind &kind :
-                 tagKinds(tracks, readRekordboxBaselineMore(stickRoot, hash, std::string()), *tags)) {
+            for (BaselineMoreKind &kind : tagKinds(tracks, there, *tags)) {
                 kinds.push_back(std::move(kind));
+            }
+        } else {
+            std::set<std::string> listed;
+            for (const GenreTrack &track : tracks) {
+                listed.insert(track.second);
+            }
+            if (auto left = tagLinesOf(there, [&](const std::string &path) { return listed.contains(path); })) {
+                kinds.push_back(std::move(*left));
             }
         }
         return writeRekordboxBaselineMoreKinds(stickRoot, kinds, beforeWrite, error);

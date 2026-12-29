@@ -10,6 +10,8 @@
 #include <system_error>
 #include <utility>
 
+#include "application/path_key.hpp"
+
 namespace seabass::infrastructure::local
 {
 
@@ -140,6 +142,14 @@ std::map<GenreTrack, std::set<domain::MyTagName>> tagsToRecord(const std::vector
                                                                const domain::RecordedMyTags &before,
                                                                const TagsAfterCommit &after)
 {
+    // Files spoken of under one spelling, for a record that has another.
+    std::set<std::string> spokenOf;
+    for (const auto &[path, tags] : after.agreed) {
+        spokenOf.insert(application::normalizedPathKey(path));
+    }
+    for (const std::string &path : after.forgotten) {
+        spokenOf.insert(application::normalizedPathKey(path));
+    }
     std::map<GenreTrack, std::set<domain::MyTagName>> out;
     for (const GenreTrack &track : recordTracks) {
         const std::string &path = track.second;
@@ -148,13 +158,33 @@ std::map<GenreTrack, std::set<domain::MyTagName>> tagsToRecord(const std::vector
         }
         if (const auto now = after.agreed.find(path); now != after.agreed.end()) {
             out[track] = now->second;
-        } else if (after.forgotten.count(path) == 0) {
-            if (const auto was = before.tagsOf.find(path); was != before.tagsOf.end()) {
-                out[track] = was->second;
-            }
+            continue;
+        }
+        if (after.afterInterrupted || after.forgotten.count(path) != 0) {
+            continue;
+        }
+        const auto was = before.tagsOf.find(path);
+        if (was != before.tagsOf.end()
+            && (after.apartPaths.count(path) != 0 || spokenOf.count(application::normalizedPathKey(path)) == 0)) {
+            out[track] = was->second;
         }
     }
     return out;
+}
+
+std::optional<BaselineMoreKind> tagLinesOf(const BaselineMoreReading &reading,
+                                           const std::function<bool(const std::string &)> &keep)
+{
+    BaselineMoreKind kept{std::string(MyTagsKind), {}};
+    bool all = true;
+    for (const BaselineMoreLine &line : reading.countedLines(MyTagsKind)) {
+        if (!line.fields.empty() && keep(line.fields[0])) {
+            kept.lines.push_back(line);
+        } else {
+            all = false;
+        }
+    }
+    return all ? std::nullopt : std::optional(std::move(kept));
 }
 
 std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTracks, const BaselineMoreReading &before,
@@ -164,7 +194,6 @@ std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTrac
     for (const auto &[track, names] : tagsToRecord(recordTracks, recordedMyTags(before), after)) {
         BaselineMoreLine line;
         line.kind = tags.kind;
-        line.pathKey = track.first;
         line.fields = {track.second, std::to_string(names.size())};
         for (const domain::MyTagName &tag : names) {
             line.fields.push_back(tag.category);
@@ -184,17 +213,21 @@ std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTrac
 }
 
 bool noteTagsBeingWritten(const std::filesystem::path &stickRoot,
-                          const std::function<void(const std::string &)> &beforeWrite, std::string *error)
+                          const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                          BaselineMoreWriteNote *note)
 {
     if (recordedMyTags(stickRoot).interrupted) {
         if (error != nullptr) {
             error->clear();
         }
+        if (note != nullptr) {
+            *note = {};
+        }
         return true;
     }
     BaselineMoreLine line;
     line.kind = std::string(MyTagsBeingWrittenKind);
-    return writeRekordboxBaselineMoreKind(stickRoot, MyTagsBeingWrittenKind, {line}, beforeWrite, error);
+    return writeRekordboxBaselineMoreKind(stickRoot, MyTagsBeingWrittenKind, {line}, beforeWrite, error, note);
 }
 
 }  // namespace seabass::infrastructure::local

@@ -14,6 +14,7 @@
 
 #include "application/path_key.hpp"
 #include "domain/track_matching.hpp"
+#include "infrastructure/local/recorded_my_tags.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -130,12 +131,17 @@ bool noteTracksDeleted(const std::filesystem::path &stickRoot, const std::vector
     }
     // A companion that does not read has no lines here, and the writer
     // refuses to replace one that may still hold some.
-    std::vector<BaselineMoreLine> lines = linesWithout(readFreeLines(stickRoot), files);
+    const BaselineMoreReading reading = readFreeLines(stickRoot);
+    std::vector<BaselineMoreKind> kinds{{std::string(DeletedKind), linesWithout(reading, files)}};
     for (const auto &track : tracks) {
-        lines.push_back(lineOf(track));
+        kinds.front().lines.push_back(lineOf(track));
+    }
+    // Its tags go with it (#369): another file may come to its path.
+    if (auto tags = tagLinesOf(reading, [&](const std::string &path) { return !files.holds(path); })) {
+        kinds.push_back(std::move(*tags));
     }
     BaselineMoreWriteNote note;
-    const bool written = writeRekordboxBaselineMoreKind(stickRoot, DeletedKind, lines, beforeWrite, error, &note);
+    const bool written = writeRekordboxBaselineMoreKinds(stickRoot, kinds, beforeWrite, error, &note);
     if (replacedDamaged) {
         *replacedDamaged = written && note.replacedDamaged;
     }

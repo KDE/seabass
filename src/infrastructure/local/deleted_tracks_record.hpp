@@ -44,7 +44,7 @@ private:
 };
 
 // Notes `tracks` as deleted, each in place of an earlier note of the same
-// file. The other lines stay. `beforeWrite` and `error` as for
+// file; what was recorded of their My Tags goes. The other lines stay. `beforeWrite` and `error` as for
 // writeRekordboxBaselineMoreKind(): false, and nothing written, when the
 // companion cannot be read or is a newer Seabass's. `replacedDamaged`: a
 // damaged one was there, and what it noted before is gone.
