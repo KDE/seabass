@@ -818,6 +818,7 @@ void RekordboxExportSyncListModel::setProposal(const domain::EngineUpdateProposa
 {
     beginResetModel();
     m_rows.clear();
+    m_outOfAnswers.clear();
     m_links.reset();
     m_ordinals.clear();
     m_stickRoot = stickRoot;
@@ -1040,6 +1041,7 @@ void RekordboxExportSyncListModel::clear()
 {
     beginResetModel();
     m_rows.clear();
+    m_outOfAnswers.clear();
     m_links.reset();
     endResetModel();
     emit countsChanged();
@@ -1932,9 +1934,47 @@ RekordboxExportSyncListModel::Choice RekordboxExportSyncListModel::choiceOf(
     return choice;
 }
 
+RekordboxExportSyncListModel::Seen RekordboxExportSyncListModel::seenInAnswers(const std::string &key) const
+{
+    std::vector<const EngineUpdateEdit *> edits;
+    for (const std::size_t at : rowsOf(key)) {
+        if (m_rows[at].fromConflictUid >= 0 && m_rows[at].edit) {
+            edits.push_back(&*m_rows[at].edit);
+        }
+    }
+    Seen seen;
+    lookAt(seen, edits);
+    return seen;
+}
+
+void RekordboxExportSyncListModel::leaveOutOfAnswer(const std::vector<int> &uids)
+{
+    if (m_outOfAnswers.empty()) {
+        return;
+    }
+    const std::unordered_set<int> added(uids.begin(), uids.end());
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        const Row &row = m_rows[i];
+        if (!added.count(row.uid)) {
+            continue;
+        }
+        const auto left = m_outOfAnswers.find(row.header.key);
+        if (left == m_outOfAnswers.end()) {
+            continue;
+        }
+        // Used once: from here on the row's own tick says it.
+        const bool same = seenInAnswers(row.header.key).agreedIn(left->second);
+        m_outOfAnswers.erase(left);
+        if (same && row.included) {
+            setIncluded(static_cast<int>(i), false);
+        }
+    }
+}
+
 RekordboxExportSyncListModel::Choices RekordboxExportSyncListModel::choices() const
 {
     Choices chosen;
+    chosen.outOfAnswers = m_outOfAnswers;
     const auto keep = [this](std::map<std::string, Choice> &in, const Row &row, bool yes) {
         if (!in.count(row.header.key)) {
             in.emplace(row.header.key, choiceOf(row.header.key, yes));
@@ -1950,7 +1990,7 @@ RekordboxExportSyncListModel::Choices RekordboxExportSyncListModel::choices() co
             }
         } else if (writable(row.section) && row.fromConflictUid >= 0) {
             if (row.touched && !row.included) {
-                chosen.outOfAnswers.insert(row.header.key);
+                chosen.outOfAnswers.insert_or_assign(row.header.key, seenInAnswers(row.header.key));
             }
         } else if (writable(row.section)) {
             if (row.keptOut) {
@@ -2095,15 +2135,9 @@ void RekordboxExportSyncListModel::choose(const Choices &chosen)
             answers.emplace_back(row.uid, rekordboxSide);
         }
     }
+    m_outOfAnswers = chosen.outOfAnswers;
     for (const auto &[uid, rekordboxSide] : answers) {
         resolveConflict(rowIndexOfUid(uid), rekordboxSide);
-    }
-    if (!chosen.outOfAnswers.empty()) {
-        for (std::size_t i = 0; i < m_rows.size(); ++i) {
-            if (m_rows[i].fromConflictUid >= 0 && m_rows[i].included && chosen.outOfAnswers.count(m_rows[i].header.key)) {
-                setIncluded(static_cast<int>(i), false);
-            }
-        }
     }
     // No row comes or goes from here on, but the answers' rows moved these.
     rowOf.clear();
@@ -2514,6 +2548,7 @@ bool RekordboxExportSyncListModel::resolveConflict(int rowIndex, bool rekordboxS
     // writes nothing leaves them out.
     if (!added.empty()) {
         tickWhatWaitsFor(keys);
+        leaveOutOfAnswer(added);
     }
     announceIncluded();
     return true;

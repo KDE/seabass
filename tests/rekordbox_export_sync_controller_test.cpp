@@ -7353,6 +7353,23 @@ void testOldAnswersOnNewValues()
         model.setProposal(genres, "/stick");
         model.choose(chosen);
         assert(model.checkedCount() == 1 && model.rows()[static_cast<std::size_t>(rowOf("genre:1"))].included);
+
+        // Asked again as the other track's genre changed, and read once more
+        // before it is answered: still unticked under the new answer. With
+        // another genre of its own it is a track like any other.
+        for (const bool ownChanged : {false, true}) {
+            d::EngineUpdateProposal later = genres;
+            std::get<d::MetadataEdit>(later.conflicts[0].rekordboxChoice[ownChanged ? 1 : 0]).rekordbox.genre = "Dub";
+            model.setProposal(later, "/stick");
+            model.choose(chosen);
+            assert(model.rows()[0].resolvedSide.isEmpty() && model.checkedCount() == 0);
+            const auto again = model.choices();
+            model.setProposal(later, "/stick");
+            model.choose(again);
+            assert(model.resolveConflict(0, true));
+            assert(model.rows()[static_cast<std::size_t>(rowOf("genre:1"))].included);
+            assert(model.rows()[static_cast<std::size_t>(rowOf("genre:2"))].included == ownChanged);
+        }
     }
     // A question for several tracks: one gone, the others are still answered;
     // one more, and nobody has answered for that.

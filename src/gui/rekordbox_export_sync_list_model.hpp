@@ -303,8 +303,9 @@ public:
         std::map<std::string, Choice> ticks;
         std::map<std::string, Choice> answers;
         // The rows of an answer unticked by hand: one track's genre out of a
-        // question about many.
-        std::set<std::string> outOfAnswers;
+        // question about many. Kept while the question is asked again, and
+        // left out of its next answer.
+        std::map<std::string, Seen> outOfAnswers;
         std::map<std::string, Choice> keptOut;
         std::map<std::string, Choice> waiting;  // to come with what they need
         std::map<std::string, Choice> brought;  // ticked only for a row that needs them
@@ -478,6 +479,11 @@ private:
     void includeAnswerRows(const std::vector<int> &uids);
     static QStringList markKeysOf(const Row &row);
     static void addMarkKeys(QStringList &keys, const domain::EngineUpdateConflict &conflict);
+    // The rows of answers with this key, as they are now.
+    Seen seenInAnswers(const std::string &key) const;
+    // Unticks what was unticked in an earlier answer (Choices::outOfAnswers),
+    // among an answer's new rows.
+    void leaveOutOfAnswer(const std::vector<int> &uids);
     // Whether what needs `needs` would bring along a marked row that is not
     // ticked.
     bool bringsMarked(std::vector<std::string> needs) const;
@@ -499,6 +505,8 @@ private:
     QVariantList cueSidesOf(const Row &row) const;
     QString titleByPathKey(const std::string &pathKey) const;
 
+    // Choices::outOfAnswers not yet used: their question is open.
+    std::map<std::string, Seen> m_outOfAnswers;
     std::vector<Row> m_rows;
     mutable std::optional<Links> m_links;
     mutable long long m_rowsVisited = 0;
