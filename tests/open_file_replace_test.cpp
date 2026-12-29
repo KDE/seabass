@@ -1589,6 +1589,40 @@ int main()
                   std::string(undoes ? "undo" : "rollback") + " of " + name + ": the other program came in between in " + std::to_string(hit));
         }
     }
+    // Between the undo's look at a file the save created and the removal
+    // Seabass's own player is asked to let go of it, which can take a while:
+    // what another program writes then stays (#585).
+    for (const char *name : {"ANLZ0000.DAT", "Song.mp3"}) {
+        for (const int nth : {1, 2}) {
+            const Stick stick("written_as_the_player_lets_go");
+            const fs::path file = (std::string_view(name).ends_with(".mp3") ? stick.root / "Contents"
+                                                                             : stick.root / "PIONEER" / "USBANLZ" / "P001" / "00000001") / name;
+            fs::create_directories(file.parent_path());
+            const std::string what = std::string("undo removes ") + name + ", written as the player lets go, time " + std::to_string(nth) + ": ";
+            const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(file), [&](SaveContext &) {
+                write(file, "ours, as long");
+                return ChangeOutcome::success();
+            })});
+            check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
+            fs::last_write_time(file, fs::file_time_type::clock::now() - 1h);
+            bool removing = false;
+            int asked = 0;
+            infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
+                removing = removing || pathFromUtf8(target) == file;
+            });
+            infrastructure::letGoOfFile() = [&](const std::string &path) {
+                if (removing && pathFromUtf8(path) == file && ++asked == nth) {
+                    write(file, "theirs, saved");
+                }
+            };
+            const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+            infrastructure::letGoOfFile() = nullptr;
+            infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
+            check(asked >= nth, what + "the precondition: asked " + std::to_string(asked) + " times");
+            check(fs::exists(file) && read(file) == "theirs, saved" && undone.error.contains(QStringLiteral("another program changed")),
+                  what + "theirs stays: " + undone.error.toStdString());
+        }
+    }
     // Another program keeps a file that is no library open for all of the
     // wait: the undo puts nothing there, says so, and is offered again (#585).
     for (const char *name : {"ANLZ0000.DAT", "Song.mp3"}) {
