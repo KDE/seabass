@@ -1247,7 +1247,8 @@ int main()
         // step: an old one would show it, and a failed save puts it back (#543).
         for (const bool old : {true, false}) {
             const Stick stick("held_at_the_first_look");
-            const auto time = fs::file_time_type::clock::now() - (old ? 1h : 0h);
+            // FAT keeps whole seconds: only such a time may hide a write.
+            const fs::file_time_type time = std::chrono::floor<std::chrono::seconds>(fs::file_time_type::clock::now()) - (old ? 1h : 0h);
             infrastructure::fileTimeHooksForTesting() = {[&](const fs::path &path, fs::file_time_type real) {
                 return path == stick.db ? time : real;
             }, {}};
