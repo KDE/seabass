@@ -83,7 +83,8 @@ bool isMadeUp(std::string text)
     static const std::regex end("\\.([A-Za-z0-9]{2,4}|missing)$");
     text.erase(text.find_last_not_of(' ') + 1);
     std::stringstream parts(text);
-    const bool isPath = text.find("Contents/") != std::string::npos;
+    // From the stick's root, or from the Engine library's folder.
+    const bool isPath = text.find("Contents/") != std::string::npos || text.rfind("../", 0) == 0;
     std::string part;
     while (std::getline(parts, part, isPath ? '/' : '\0')) {
         part = std::regex_replace(part, end, "");
