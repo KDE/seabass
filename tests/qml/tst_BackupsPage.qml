@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "Breadcrumb.js" as Breadcrumb
+import "NarrowWindow.js" as NarrowWindow
 
 // BackupsPage.qml (Manage Backups) headless, with a plain object standing
 // in for FullBackupsController: what each backup row says, that delete
@@ -685,5 +686,27 @@ TestCase {
         compare(crumb.stick, "");
         compare(crumb.middle, "");
         compare(crumb.title, "Manage Backups");
+    }
+
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+
+    // #616: a row's buttons go below its text where the text would have no room
+    // beside them.
+    function test_theRowsFitTheLeastWidth_data() {
+        return NarrowWindow.mainWindows();
+    }
+    function test_theRowsFitTheLeastWidth(data) {
+        const list = backups();
+        list[0].vacuumReclaimableBytes = 300 * 1024 * 1024;
+        const page = makePage(makeController({backups: list}));
+        NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+        const first = row(page, 0);
+        compare(NarrowWindow.settledProblems(testCase, first,
+                    ["backupTitle", "currentStickBadge", "backupDetails", "browseButton", "historyButton", "restoreButton",
+                     "vacuumButton", "deleteButton"], 0), "");
+        verify(findChild(first, "backupDetails").width >= 250, "the text has room: " + findChild(first, "backupDetails").width);
+        verify(first.height >= findChild(first, "backupRowContent").implicitHeight, "and the row is as tall as it needs");
     }
 }

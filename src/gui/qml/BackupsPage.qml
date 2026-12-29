@@ -309,13 +309,21 @@ Page {
                 border.width: 1
                 border.color: modelData.isCurrentStick ? Theme.accent : Theme.border
 
-                RowLayout {
+                // The icon, the text and the buttons beside each other, or the
+                // buttons below the text where that would have no room (#616).
+                GridLayout {
                     id: rowContent
+                    objectName: "backupRowContent"
+                    readonly property bool fits: rowContent.width >= Theme.iconSizeLarge + backupActions.oneLineWidth
+                        + 2 * columnSpacing + Theme.scaled(280)
                     anchors.fill: parent
                     anchors.margins: 12
-                    spacing: 12
+                    columnSpacing: 12
+                    rowSpacing: Theme.tightSpacing
 
                     SeabassIcon {
+                        Layout.row: 0
+                        Layout.column: 0
                         Layout.alignment: Qt.AlignTop
                         iconName: backupRow.readable ? "archive-insert" : "dialog-warning"
                         size: Theme.iconSizeLarge
@@ -323,6 +331,8 @@ Page {
                     }
 
                     ColumnLayout {
+                        Layout.row: 0
+                        Layout.column: 1
                         Layout.fillWidth: true
                         spacing: 2
                         RowLayout {
@@ -337,7 +347,8 @@ Page {
                                 text: Theme.backupTitle(backupRow.modelData.fileName)
                                 font.bold: true
                                 elide: Text.ElideRight
-                                Layout.maximumWidth: Theme.snap(rowContent.width * 0.5)
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), Theme.snap(rowContent.width * 0.5))
                             }
                             // The name someone gave this backup, beside the
                             // stick it came from rather than instead of it:
@@ -354,7 +365,8 @@ Page {
                                 text: "from " + backupRow.modelData.label
                                 color: Theme.textMuted
                                 elide: Text.ElideRight
-                                Layout.maximumWidth: rowContent.width * 0.3
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), rowContent.width * 0.3)
                             }
                             Label {
                                 textFormat: Text.PlainText
@@ -365,7 +377,8 @@ Page {
                                 text: backupRow.modelData.name === undefined ? "" : backupRow.modelData.name
                                 color: Theme.textMuted
                                 elide: Text.ElideRight
-                                Layout.maximumWidth: rowContent.width * 0.3
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), rowContent.width * 0.3)
                             }
                             Label {
                                 textFormat: Text.PlainText
@@ -382,6 +395,7 @@ Page {
                                 color: Theme.textMuted
                                 font.pointSize: Theme.fontSmall
                             }
+                            Item { Layout.fillWidth: true }
                         }
                         Label {
                             textFormat: Text.PlainText
@@ -458,78 +472,88 @@ Page {
                         }
                     }
 
-                    Button {
-                        objectName: "browseButton"
+                    WrappingRow {
+                        id: backupActions
+                        objectName: "backupActions"
+                        Layout.row: rowContent.fits ? 0 : 1
+                        Layout.column: rowContent.fits ? 2 : 1
+                        Layout.fillWidth: !rowContent.fits
+                        Layout.preferredWidth: rowContent.fits ? oneLineWidth : 0
                         Layout.alignment: Qt.AlignVCenter
-                        text: "Browse"
-                        enabled: backupRow.readable && root.controller.deleting !== true
-                                 && root.controller.vacuuming !== true
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Open this backup in Browse Library, without unpacking it. Read-only; it also stays on the Home page like a stick."
-                        onClicked: root.browseRequested(backupRow.modelData.listedPath)
-                    }
-                    Button {
-                        objectName: "historyButton"
-                        Layout.alignment: Qt.AlignVCenter
-                        text: "History"
-                        enabled: backupRow.readable && root.controller.deleting !== true
-                                 && root.controller.vacuuming !== true
-                        ToolTip.visible: hovered
-                        ToolTip.text: backupRow.readable
-                            ? "Open a text file listing every update this backup has had"
-                            : "This backup cannot be read, so its history cannot be shown"
-                        onClicked: root.controller.openChangelog(backupRow.modelData.archivePath)
-                    }
-                    Button {
-                        objectName: "restoreButton"
-                        Layout.alignment: Qt.AlignVCenter
-                        text: "Restore…"
-                        icon.source: Theme.iconUrl("document-revert")
-                        enabled: backupRow.readable && root.controller.deleting !== true
-                                 && root.controller.vacuuming !== true
-                        ToolTip.visible: hovered
-                        ToolTip.text: backupRow.readable
-                            ? "Write this backup onto a drive. The next page shows exactly what it would do first."
-                            : "This backup cannot be read, so there is nothing to restore from it"
-                        onClicked: {
-                            var target = root.defaultTargetFor(backupRow.modelData);
-                            root.restoreRequested(backupRow.modelData.archivePath, target.mountPoint, target.label);
+                        spacing: 12
+                        Button {
+                            objectName: "browseButton"
+                            height: backupActions.lineHeight
+                            text: "Browse"
+                            enabled: backupRow.readable && root.controller.deleting !== true
+                                     && root.controller.vacuuming !== true
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Open this backup in Browse Library, without unpacking it. Read-only; it also stays on the Home page like a stick."
+                            onClicked: root.browseRequested(backupRow.modelData.listedPath)
                         }
-                    }
-                    // Offered only where vacuuming gains something: the
-                    // row says the reclaimable space, and this appears when
-                    // it is more than nothing.
-                    Button {
-                        objectName: "vacuumButton"
-                        Layout.alignment: Qt.AlignVCenter
-                        text: "Vacuum…"
-                        icon.source: Theme.iconUrl("edit-clear")
-                        visible: backupRow.readable && backupRow.modelData.vacuumReclaimableBytes > 0
-                                 && (backupRow.modelData.vacuumRefusal || "").length === 0
-                        enabled: backupRow.readable && root.controller.deleting !== true
-                                 && root.controller.vacuuming !== true && !backupRow.open
-                        ToolTip.visible: hovered
-                        ToolTip.text: backupRow.open
-                            ? "Open for browsing: close it on the Home page first"
-                            : "Compact the databases inside this backup, so it takes less room. A new archive is written and verified before the old one is replaced; the stick is not touched."
-                        onClicked: {
-                            confirmVacuumDialog.backup = backupRow.modelData;
-                            confirmVacuumDialog.open();
+                        Button {
+                            objectName: "historyButton"
+                            height: backupActions.lineHeight
+                            text: "History"
+                            enabled: backupRow.readable && root.controller.deleting !== true
+                                     && root.controller.vacuuming !== true
+                            ToolTip.visible: hovered
+                            ToolTip.text: backupRow.readable
+                                ? "Open a text file listing every update this backup has had"
+                                : "This backup cannot be read, so its history cannot be shown"
+                            onClicked: root.controller.openChangelog(backupRow.modelData.archivePath)
                         }
-                    }
-                    Button {
-                        objectName: "deleteButton"
-                        Layout.alignment: Qt.AlignVCenter
-                        text: "Delete…"
-                        icon.source: Theme.iconUrl("edit-delete")
-                        enabled: root.controller.deleting !== true && root.controller.vacuuming !== true
-                                 && !backupRow.open && (backupRow.modelData.deleteRefusal || "").length === 0
-                        ToolTip.visible: hovered
-                        ToolTip.text: backupRow.open ? "Open for browsing: close it on the Home page first"
-                                                     : "Delete this backup from this computer"
-                        onClicked: {
-                            confirmDeleteDialog.backup = backupRow.modelData;
-                            confirmDeleteDialog.open();
+                        Button {
+                            objectName: "restoreButton"
+                            height: backupActions.lineHeight
+                            text: "Restore…"
+                            icon.source: Theme.iconUrl("document-revert")
+                            enabled: backupRow.readable && root.controller.deleting !== true
+                                     && root.controller.vacuuming !== true
+                            ToolTip.visible: hovered
+                            ToolTip.text: backupRow.readable
+                                ? "Write this backup onto a drive. The next page shows exactly what it would do first."
+                                : "This backup cannot be read, so there is nothing to restore from it"
+                            onClicked: {
+                                var target = root.defaultTargetFor(backupRow.modelData);
+                                root.restoreRequested(backupRow.modelData.archivePath, target.mountPoint, target.label);
+                            }
+                        }
+                        // Offered only where vacuuming gains something: the
+                        // row says the reclaimable space, and this appears when
+                        // it is more than nothing.
+                        Button {
+                            objectName: "vacuumButton"
+                            height: backupActions.lineHeight
+                            text: "Vacuum…"
+                            icon.source: Theme.iconUrl("edit-clear")
+                            visible: backupRow.readable && backupRow.modelData.vacuumReclaimableBytes > 0
+                                     && (backupRow.modelData.vacuumRefusal || "").length === 0
+                            enabled: backupRow.readable && root.controller.deleting !== true
+                                     && root.controller.vacuuming !== true && !backupRow.open
+                            ToolTip.visible: hovered
+                            ToolTip.text: backupRow.open
+                                ? "Open for browsing: close it on the Home page first"
+                                : "Compact the databases inside this backup, so it takes less room. A new archive is written and verified before the old one is replaced; the stick is not touched."
+                            onClicked: {
+                                confirmVacuumDialog.backup = backupRow.modelData;
+                                confirmVacuumDialog.open();
+                            }
+                        }
+                        Button {
+                            objectName: "deleteButton"
+                            height: backupActions.lineHeight
+                            text: "Delete…"
+                            icon.source: Theme.iconUrl("edit-delete")
+                            enabled: root.controller.deleting !== true && root.controller.vacuuming !== true
+                                     && !backupRow.open && (backupRow.modelData.deleteRefusal || "").length === 0
+                            ToolTip.visible: hovered
+                            ToolTip.text: backupRow.open ? "Open for browsing: close it on the Home page first"
+                                                         : "Delete this backup from this computer"
+                            onClicked: {
+                                confirmDeleteDialog.backup = backupRow.modelData;
+                                confirmDeleteDialog.open();
+                            }
                         }
                     }
                 }
