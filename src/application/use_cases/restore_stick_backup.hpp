@@ -196,9 +196,9 @@ struct RestoreOptions
     // links to that path, so on a stick with another label they lead
     // nowhere. When this is not the label the backup was taken under
     // (compared without case), the restored Engine library is made
-    // label-proof as the last thing written: every link to a name that
-    // is not this one, whether the backup's or one the library carried
-    // from a stick before it. See makeArtworkLinksLabelProof() in
+    // label-proof as the last thing written: every link to the
+    // backup's stick. One the library carried from a stick before it is
+    // left (#641). See makeArtworkLinksLabelProof() in
     // engine_artwork.hpp. Empty with targetIsStick unset: not known (a
     // folder, not a stick), and nothing is done.
     std::string targetLabel;
@@ -484,8 +484,8 @@ struct RestoreSummary
     // Empty for every backup taken off a healthy stick.
     std::vector<PartiallyRestored> partial;
     // Restored onto a stick called something else (RestoreOptions::
-    // targetLabel): of the tracks whose cover was a player's link to
-    // another stick's name, how many now keep it in the Engine library,
+    // targetLabel): of the tracks whose cover was a player's link to the
+    // backup's stick, how many now keep it in the Engine library,
     // and how many are still links, renamed to coverLinksLabel because
     // their image could not be copied. On a stick without a label nothing
     // can be renamed: coverLinksLabel stays empty and coverLinksLeft
@@ -494,6 +494,12 @@ struct RestoreSummary
     int coversCopied = 0;
     int coverLinksRenamed = 0;
     int coverLinksLeft = 0;
+    // Tracks whose cover is a link this restore cannot tell the picture of
+    // (#641): it names a drive that is neither the backup's nor this one, or
+    // this drive has a picture under its number that is not the backup's.
+    // Left as they are, and no reason to call the restore less than whole:
+    // they were so on the backed-up stick too.
+    int coverLinksUnknown = 0;
     std::string coverLinksLabel;
     // The libraries this run did not write, by the names a DJ knows: the
     // target had the backup's by size and time, m.db by its fingerprint too,

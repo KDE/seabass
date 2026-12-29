@@ -313,16 +313,23 @@ int relabelImportedArtworkLinks(const std::string &databaseFile, const std::stri
 // What making a library's player links label-proof did.
 struct LabelProofArtwork
 {
-    // Tracks that pointed at a link to another stick's name.
+    // Tracks that pointed at a link to the source's name.
     int linkedTracks = 0;
+    // Tracks on a link to a stick that is neither the source nor this one:
+    // left as they are, since nothing says which picture they mean (#641).
+    int otherSticks = 0;
     // Of those, the ones whose cover is now in the library's own storage.
     int copied = 0;
     // And the ones still on a link, renamed to the new label: the image
     // was not on the stick, was no image, or there was no room.
     int renamed = 0;
-    // And the ones still on a link to another stick's name, on a stick
-    // that has no name to rename them to. A player shows none of these.
+    // And the ones still on a link to the source's name, on a stick that
+    // has no name to rename them to. A player shows none of these.
     int left = 0;
+    // And the ones left on it because the picture this stick has under
+    // their number is not the source's (#641): renamed, the link would show
+    // another song's cover.
+    int otherPicture = 0;
     // What the images to copy take up, and whether the stick lacked it,
     // in which case nothing was copied and every link was renamed (or,
     // on a stick without a name, left).
@@ -347,20 +354,32 @@ struct LabelProofArtwork
     std::string error;
 };
 
+// The stick a library was backed up from.
+struct LinksSource
+{
+    // Its label. Only links to it are looked at.
+    std::string label;
+    // Whether it had this picture ("PIONEER/Artwork/00001/a5_m.jpg", from
+    // the stick's root) of this size, so that the one here is that one. A
+    // stick restored onto can have pictures of its own under the same
+    // numbers. Unset: not known, so nothing is copied.
+    std::function<bool(const std::string &relativePath, std::uint64_t size)> hasPicture;
+};
+
 // For a library put on a stick whose label is not the one it was backed
 // up under (a restore or a clone onto a stick called something else):
-// every track on a player's link to any name but `newLabel` whose image
+// every track on a player's link to `source` whose image, the source's own,
 // this stick holds gets it copied into the library's own storage by
 // repairArtwork(), so the cover no longer depends on any label. Only
 // those tracks are handed to the repair; no other row is looked at. What
 // cannot be copied, and every link when the images need more than
 // `freeBytes` less `marginBytes` (0 free means unknown, which never
 // refuses), is renamed to `newLabel`, so a player finds it on this stick
-// for as long as it keeps that name. Every other name is meant, not only
-// the backup's: a library carried from stick to stick may hold links to a
-// name that is neither the stick it was last on nor this one (TESTSHARK
-// held 1469 links to WHALESHARK2; cloned on, they would name neither
-// stick). One transaction on the
+// for as long as it keeps that name. A link to a third name is left: a
+// library carried from stick to stick may hold links to a stick it was on
+// before (TESTSHARK held 1469 links to WHALESHARK2), and rekordbox numbers
+// pictures per export, so the one with that number here may be another
+// song's (#641). Cover Art finds those by the song. One transaction on the
 // library's own m.db.
 //
 // `expected`: what the database and its logs have to hold for anything to be
@@ -370,11 +389,10 @@ struct LabelProofArtwork
 // ours, so such a set is looked at right before it is opened. Without
 // `expected` nothing is looked at.
 //
-// `newLabel` empty is a stick without a name: every link is to another
-// name, the copy is made all the same, and what cannot be copied stays
-// as it was and is counted in `left`.
-LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &newLabel,
-                                             std::uint64_t freeBytes, std::uint64_t marginBytes,
+// `newLabel` empty is a stick without a name: the copy is made all the
+// same, and what cannot be copied stays as it was and is counted in `left`.
+LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const LinksSource &source,
+                                             const std::string &newLabel, std::uint64_t freeBytes, std::uint64_t marginBytes,
                                              const std::optional<stick_backup::DbSetContents> &expected = std::nullopt);
 
 // Test hook: called with the m.db while makeArtworkLinksLabelProof() writes

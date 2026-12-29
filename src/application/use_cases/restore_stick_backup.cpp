@@ -2117,16 +2117,22 @@ std::string libraryKeptSentence(const RestoreSummary &summary)
 
 std::string coverLinksSentence(const RestoreSummary &summary)
 {
-    if (summary.coverLinksLabel.empty()) {
-        if (summary.coversCopied == 0 && summary.coverLinksLeft == 0) {
-            return {};
-        }
+    std::string text;
+    if (!summary.coverLinksLabel.empty()) {
+        text = std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
+            + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
+    } else if (summary.coversCopied != 0 || summary.coverLinksLeft != 0) {
         // A stick without a label: nothing could be renamed.
-        return std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
-               + std::to_string(summary.coverLinksLeft) + " left naming another drive.";
+        text = std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
+            + std::to_string(summary.coverLinksLeft) + " left naming another drive.";
     }
-    return std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
-           + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
+    if (summary.coverLinksUnknown > 0) {
+        text += (text.empty() ? "" : " ")
+            + (summary.coverLinksUnknown == 1 ? std::string("1 cover was") : std::to_string(summary.coverLinksUnknown) + " covers were")
+            + " left as before, because nothing on this drive says which picture belongs to the song. Library Health > Cover Art "
+              "looks for them in rekordbox's own list and in the songs themselves.";
+    }
+    return text;
 }
 
 std::string spellingSentence(const RestoreSummary &summary)
@@ -4265,11 +4271,29 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
         report(RestoreProgress::Phase::Writing);
+        // The backup's own pictures, looked up by name and size: on a drive
+        // that had a rekordbox library of its own, one the backup does not
+        // hold is that library's (#641). Without case, as FAT has names.
+        const auto lowered = [](std::string name) {
+            std::transform(name.begin(), name.end(), name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return name;
+        };
+        std::map<std::string, std::uint64_t> pictures;
+        for (const ManifestRow &row : opened.manifest->rows) {
+            if (std::string name = lowered(row.path); row.kind == ManifestRow::Kind::File && name.starts_with("pioneer/artwork/")) {
+                pictures.emplace(std::move(name), row.size);
+            }
+        }
+        const engine::LinksSource source{opened.manifest->stickLabel, [&](const std::string &name, std::uint64_t size) {
+                                             const auto picture = pictures.find(lowered(name));
+                                             return picture != pictures.end() && picture->second == size;
+                                         }};
         const engine::LabelProofArtwork proof = [&] {
             // The restore or the copy this is part of holds the target.
             const infrastructure::StickJobGate::OwnWrites ownWrites(options.targetRoot);
             return engine::makeArtworkLinksLabelProof(
-                seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), options.targetLabel,
+                seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), source, options.targetLabel,
                 freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes,  // 0: unknown, not checked there
                 asItShouldStand);
         }();
@@ -4345,6 +4369,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                     }
                 }
             }
+        }
+        if (proof.error.empty() && !proof.notAsExpected) {
+            summary.coverLinksUnknown = proof.otherSticks + proof.otherPicture;
         }
         if (proof.error.empty() && !proof.notAsExpected && proof.linkedTracks > 0) {
             for (const std::string &file : proof.artworkFiles) {

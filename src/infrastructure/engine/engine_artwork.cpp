@@ -521,24 +521,7 @@ struct LinkRow
     std::string hash;
 };
 
-// Which of a library's player links are meant: the ones naming one stick,
-// or every one that names any other.
-enum class Links { To, NotTo };
-
-// Whether `hash` is a player's link ("image://fileart//media/<label>/...")
-// that `which` and `label` pick out. NotTo an empty label is every link:
-// a stick without a name is named by none of them.
-bool isLinkPicked(std::string_view hash, Links which, const std::string &label)
-{
-    const auto at = mountedLabelIn(hash);
-    if (!at) {
-        return false;
-    }
-    const bool names = !label.empty() && sameStickLabel(hash.substr(at->first, at->second), label);
-    return which == Links::To ? names : !names;
-}
-
-bool linksTo(sqlite3 *handle, Links which, const std::string &label, std::vector<LinkRow> &rows, std::string *error)
+bool linksTo(sqlite3 *handle, const std::string &label, std::vector<LinkRow> &rows, std::string *error)
 {
     sqlite3_stmt *stmt = nullptr;
     if (sqlite3_prepare_v2(handle, "SELECT id, hash FROM AlbumArt WHERE hash IS NOT NULL;", -1, &stmt, nullptr)
@@ -558,7 +541,7 @@ bool linksTo(sqlite3 *handle, Links which, const std::string &label, std::vector
             continue;
         }
         std::string hash(static_cast<const char *>(bytes), static_cast<size_t>(size));
-        if (!isLinkPicked(hash, which, label)) {
+        if (!importedPathIsThisStickOnAPlayer(hash, label)) {
             continue;
         }
         rows.push_back({sqlite3_column_int64(stmt, 0), type == SQLITE_TEXT, std::move(hash)});
@@ -580,11 +563,13 @@ std::string stickLabelForArtwork(const std::string &stickRoot)
 
 namespace
 {
-// In the transaction `handle` is in. -1 with *error set.
-int relabelLinksIn(sqlite3 *handle, Links which, const std::string &label, const std::string &newLabel, std::string *error)
+// In the transaction `handle` is in. The links in `leave` keep their name.
+// -1 with *error set.
+int relabelLinksIn(sqlite3 *handle, const std::string &label, const std::string &newLabel, const std::set<std::string> &leave,
+                   std::string *error)
 {
     std::vector<LinkRow> rows;
-    if (!linksTo(handle, which, label, rows, error)) {
+    if (!linksTo(handle, label, rows, error)) {
         return -1;
     }
     sqlite3_stmt *update = nullptr;
@@ -595,8 +580,8 @@ int relabelLinksIn(sqlite3 *handle, Links which, const std::string &label, const
     int renamed = 0;
     for (const LinkRow &row : rows) {
         const auto at = mountedLabelIn(row.hash);
-        if (row.hash.compare(at->first, at->second, newLabel) == 0) {
-            continue;  // already spelled the new name
+        if (leave.count(row.hash) != 0 || row.hash.compare(at->first, at->second, newLabel) == 0) {
+            continue;  // or already spelled the new name
         }
         const std::string hash = row.hash.substr(0, at->first) + newLabel + row.hash.substr(at->first + at->second);
         sqlite3_reset(update);
@@ -621,8 +606,7 @@ int relabelLinksIn(sqlite3 *handle, Links which, const std::string &label, const
     return renamed;
 }
 
-int relabelLinks(const std::string &databaseFile, Links which, const std::string &label, const std::string &newLabel,
-                 std::string *error)
+int relabelLinks(const std::string &databaseFile, const std::string &label, const std::string &newLabel, std::string *error)
 {
     sqlite3 *handle = openExisting(databaseFile, SQLITE_OPEN_READWRITE, error);
     if (handle == nullptr) {
@@ -639,7 +623,7 @@ int relabelLinks(const std::string &databaseFile, Links which, const std::string
     if (sqlite3_exec(handle, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         return fail("could not begin renaming the cover links");
     }
-    const int renamed = relabelLinksIn(handle, which, label, newLabel, error);
+    const int renamed = relabelLinksIn(handle, label, newLabel, {}, error);
     if (renamed < 0) {
         sqlite3_exec(handle, "ROLLBACK;", nullptr, nullptr, nullptr);
         sqlite3_close(handle);
@@ -661,7 +645,7 @@ int relabelImportedArtworkLinks(const std::string &databaseFile, const std::stri
                  + "\" to \"" + newLabel + "\"";
         return -1;
     }
-    return relabelLinks(databaseFile, Links::To, oldLabel, newLabel, error);
+    return relabelLinks(databaseFile, oldLabel, newLabel, error);
 }
 
 int countImportedArtworkLinks(const std::string &databaseFile, const std::string &label, std::string *error)
@@ -671,7 +655,7 @@ int countImportedArtworkLinks(const std::string &databaseFile, const std::string
         return -1;
     }
     std::vector<LinkRow> rows;
-    const bool read = linksTo(handle, Links::To, label, rows, error);
+    const bool read = linksTo(handle, label, rows, error);
     sqlite3_close(handle);
     return read ? static_cast<int>(rows.size()) : -1;
 }
@@ -1944,9 +1928,8 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
 namespace
 {
 
-// The tracks pointing at a link to any stick but `label`, with the link.
-bool tracksOnLinksOfOtherSticks(sqlite3 *handle, const std::string &label,
-                                std::vector<std::pair<std::int64_t, std::string>> &out, std::string *error)
+// The tracks pointing at a player's link, to whichever stick, with the link.
+bool tracksOnPlayerLinks(sqlite3 *handle, std::vector<std::pair<std::int64_t, std::string>> &out, std::string *error)
 {
     sqlite3_stmt *stmt = nullptr;
     if (sqlite3_prepare_v2(handle,
@@ -1966,7 +1949,7 @@ bool tracksOnLinksOfOtherSticks(sqlite3 *handle, const std::string &label,
             continue;
         }
         std::string hash(static_cast<const char *>(bytes), static_cast<size_t>(size));
-        if (isLinkPicked(hash, Links::NotTo, label)) {
+        if (mountedLabelIn(hash)) {
             out.emplace_back(sqlite3_column_int64(stmt, 0), std::move(hash));
         }
     }
@@ -2010,8 +1993,8 @@ constexpr const char *NotReadBack = "the library could not be read again after i
 
 }  // namespace
 
-LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &newLabel,
-                                             std::uint64_t freeBytes, std::uint64_t marginBytes,
+LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const LinksSource &source,
+                                             const std::string &newLabel, std::uint64_t freeBytes, std::uint64_t marginBytes,
                                              const std::optional<stick_backup::DbSetContents> &expected)
 {
     LabelProofArtwork result;
@@ -2038,7 +2021,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
             return result;
         }
         std::vector<std::pair<std::int64_t, std::string>> unused;
-        const bool read = tracksOnLinksOfOtherSticks(handle, newLabel, unused, &result.error);
+        const bool read = tracksOnPlayerLinks(handle, unused, &result.error);
         bool another = false;
         if (read) {
             const std::int64_t version = dataVersion(handle);
@@ -2067,13 +2050,24 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         if (handle == nullptr) {
             return result;
         }
-        const bool read = tracksOnLinksOfOtherSticks(handle, newLabel, linked, &result.error);
+        const bool read = tracksOnPlayerLinks(handle, linked, &result.error);
         result.inUse = !read && heldByAnother(handle);
         sqlite3_close(handle);
         if (!read) {
             return result;
         }
     }
+    // Only a link to the source itself names a picture known to be the one
+    // its number has here. One to a third stick names a picture of that
+    // stick's export (#641), and renamed to this stick it would look like
+    // this stick's own: it stays as it is, and is counted.
+    std::erase_if(linked, [&](const std::pair<std::int64_t, std::string> &link) {
+        const bool ofSource = importedPathIsThisStickOnAPlayer(link.second, source.label);
+        if (!ofSource && !importedPathIsThisStickOnAPlayer(link.second, newLabel)) {
+            result.otherSticks++;
+        }
+        return !ofSource;
+    });
     result.linkedTracks = static_cast<int>(linked.size());
     if (linked.empty()) {
         return result;
@@ -2081,9 +2075,11 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
 
     // Only the link rows, each with its image on this stick: the repair
     // decides per track from the database as it is, and is handed nothing
-    // that is not a link to another stick's name.
+    // that is not a link to the source.
     std::vector<ArtworkEntry> entries;
     std::set<std::string> images;
+    // Links whose number has a picture here that is not the source's.
+    std::set<std::string> notTheSources;
     for (const auto &[trackId, reference] : linked) {
         ArtworkEntry entry;
         entry.trackId = trackId;
@@ -2091,12 +2087,21 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         entry.reference = reference;
         entry.imageOnStick = imageOnStickFor(reference, stickRoot);
         std::error_code ec;
-        if (entry.imageOnStick.empty() || !fs::is_regular_file(pathFromUtf8(entry.imageOnStick), ec)
-            || !isImageARepairCanName(pathFromUtf8(entry.imageOnStick))) {
+        if (entry.imageOnStick.empty() || !fs::is_regular_file(pathFromUtf8(entry.imageOnStick), ec)) {
             continue;  // renamed below, when this stick has a name to rename it to
         }
+        const std::uintmax_t size = fs::file_size(pathFromUtf8(entry.imageOnStick), ec);
+        if (ec || !source.hasPicture
+            || !source.hasPicture(pathToGenericUtf8(pathFromUtf8(entry.imageOnStick).lexically_relative(pathFromUtf8(stickRoot))),
+                                  size)) {
+            notTheSources.insert(reference);
+            continue;
+        }
+        if (!isImageARepairCanName(pathFromUtf8(entry.imageOnStick))) {
+            continue;  // renamed below, as one whose picture is not here
+        }
         if (images.insert(entry.imageOnStick).second) {
-            result.bytesNeeded += fs::file_size(pathFromUtf8(entry.imageOnStick), ec);
+            result.bytesNeeded += size;
         }
         entries.push_back(std::move(entry));
     }
@@ -2109,7 +2114,9 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     const bool nameForLinks = isMountableLabel(newLabel);
     // The copies and the rename in one transaction: nothing of another
     // program's comes between them.
+    int renamed = 0;
     int left = 0;
+    int otherPicture = 0;
     std::int64_t version = -1;
     AroundArtworkRepair around;
     around.begun = [&](sqlite3 *handle) -> std::string {
@@ -2130,23 +2137,28 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         return {};
     };
     around.beforeCommit = [&](sqlite3 *handle) -> std::string {
-        // Whatever still points at a link to another stick's name, counted
-        // before the rename that follows it.
+        // Whatever still points at a link to the source, counted before the
+        // rename that follows it.
         std::string error;
         std::vector<std::pair<std::int64_t, std::string>> still;
-        if (!tracksOnLinksOfOtherSticks(handle, newLabel, still, &error)) {
+        if (!tracksOnPlayerLinks(handle, still, &error)) {
             return error;
         }
-        left = static_cast<int>(still.size());
+        for (const auto &[trackId, reference] : still) {
+            if (!importedPathIsThisStickOnAPlayer(reference, source.label)) {
+                continue;
+            }
+            (notTheSources.count(reference) != 0 ? otherPicture : nameForLinks ? renamed : left)++;
+        }
         // A stick without a name: there is nothing to rename a link to, and
         // what a player mounts such a stick as is not known here. On any
-        // other every link row, also the ones no track points at any more:
-        // a library that names no other stick anywhere.
+        // other every link row to the source, also the ones no track points
+        // at any more, except where the number has another picture here.
         if (nameForLinks) {
             if (coverLinksHookForTesting) {
                 coverLinksHookForTesting(db, CoverLinksStep::BeforeRename);
             }
-            if (relabelLinksIn(handle, Links::NotTo, newLabel, newLabel, &error) < 0) {
+            if (relabelLinksIn(handle, source.label, newLabel, notTheSources, &error) < 0) {
                 return error;
             }
         }
@@ -2173,7 +2185,9 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     }
     result.copied = repair.repaired;
     result.artworkFiles = repair.artworkFiles;
-    (nameForLinks ? result.renamed : result.left) = left;
+    result.renamed = renamed;
+    result.left = left;
+    result.otherPicture = otherPicture;
     return result;
 }
 

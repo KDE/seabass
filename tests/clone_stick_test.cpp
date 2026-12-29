@@ -683,6 +683,10 @@ int main()
             assert(coverOf(f.target, tracks[i]).hash
                    == "image://fileart//media/ELSEWHERE/PIONEER/Artwork/00001/cover" + std::to_string(i) + ".jpg");
         }
+        assert(outcome.restore.coverLinksUnknown == 4);
+        assert(coverLinksSentence(outcome.restore)
+               == "4 covers were left as before, because nothing on this drive says which picture belongs to the song. "
+                  "Library Health > Cover Art looks for them in rekordbox's own list and in the songs themselves.");
         std::cout << "case 9 (links to a third stick's name are left as they are) OK\n";
     }
 

@@ -376,15 +376,15 @@ void writtenIntoAnEarlierRestoresLibrary()
     }
     Other other;
     Hooks hooks;
-    // With a link to another stick's cover, which this step would rename.
+    // With a link to the backup's stick, which this step would rename.
     Hooks::at(CoverStep::Before, [&](const fs::path &main) {
         other.write(main, false,
-                    "UPDATE AlbumArt SET hash = CAST('image://fileart//media/D/PIONEER/Artwork/00001/cover2.jpg' AS BLOB) "
+                    "UPDATE AlbumArt SET hash = CAST('image://fileart//media/STICK/PIONEER/Artwork/00001/cover2.jpg' AS BLOB) "
                     "WHERE CAST(hash AS TEXT) LIKE 'image://%';");
     });
     const RestoreSummary summary = c.restore("C");
     require(summary.filesWritten == 0, "a library found as an earlier restore left it");
-    require(readFile(c.main).find("media/D/") != std::string::npos, "a link to another stick's cover");
+    require(readFile(c.main).find("media/STICK/") != std::string::npos, "a link to the backup's stick");
     expectLeftAlone(c, other, what);
     expectNotNotedAsOurs(c, summary, "C", what);
 }

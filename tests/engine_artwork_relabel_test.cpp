@@ -250,13 +250,14 @@ int main()
         std::cout << "case 4 (missing database and impossible labels are errors) OK\n";
     }
 
-    // 5. Label-proof: on a stick called C, the links to any other name
-    //    whose image is here become stored covers; the ones whose image
-    //    is gone are renamed to C; nothing else moves. Without room,
-    //    nothing is copied and every link is renamed. The fixture's own
-    //    library carries links to STICK, a third name that is
-    //    neither the one planted here nor the stick's: they go the same
-    //    way. On a stick with no name ("" for the label) the copy is made
+    // 5. Label-proof: on a stick called C, the links to A, the stick the
+    //    library was backed up from, whose image is here become stored
+    //    covers; the ones whose image is gone are renamed to C; nothing
+    //    else moves. Without room, nothing is copied and every link to A is
+    //    renamed. The fixture's own library carries links to STICK, a third
+    //    name that is neither: nothing says which picture they mean here
+    //    (#641), so they stay, also the one whose number has a picture. A
+    //    link to A whose number has a picture that is not A's stays too. On a stick with no name ("" for the label) the copy is made
     //    all the same and nothing is renamed: what could not be copied is
     //    left as it was and counted.
     struct ProofCase
@@ -274,20 +275,24 @@ int main()
         fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
                  stick / "Engine Library", fs::copy_options::recursive);
         const fs::path proofDb = stick / "Engine Library" / "Database2" / "m.db";
-        std::int64_t withImage1 = 0, withImage2 = 0, without = 0;
-        int linkedTracks = 0;
+        std::int64_t withImage1 = 0, withImage2 = 0, without = 0, third = 0, notOurs = 0;
+        int allLinks = 0;
         {
             sqlite3 *handle = nullptr;
             assert(sqlite3_open(pathToUtf8(proofDb).c_str(), &handle) == SQLITE_OK);
             withImage1 = plant(handle, "image://fileart//media/A/PIONEER/Artwork/00001/one.jpg", true);
+            withImage2 = plant(handle, "image://fileart//media/a/PIONEER/Artwork/00001/two.jpg", true);
             // A third name: neither the stick the library was on last nor this one.
-            withImage2 = plant(handle, "image://fileart//media/elsewhere/PIONEER/Artwork/00001/two.jpg", true);
+            third = plant(handle, "image://fileart//media/elsewhere/PIONEER/Artwork/00001/two.jpg", true);
+            notOurs = plant(handle, "image://fileart//media/A/PIONEER/Artwork/00001/theirs.jpg", true);
             without = plant(handle, "image://fileart//media/A/PIONEER/Artwork/00001/gone.jpg", true);
             exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(withImage1) + " WHERE id = 1;");
             exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(withImage2) + " WHERE id = 2;");
             exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(without) + " WHERE id = 3;");
+            exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(third) + " WHERE id = 4;");
+            exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(notOurs) + " WHERE id = 5;");
             // Every track on a player's link, counted by SQL rather than
-            // by the code under test: the three planted and the fixture's.
+            // by the code under test: the five planted and the fixture's.
             sqlite3_stmt *stmt = nullptr;
             assert(sqlite3_prepare_v2(handle,
                                       "SELECT count(*) FROM Track t JOIN AlbumArt a ON a.id = t.albumArtId "
@@ -295,29 +300,35 @@ int main()
                                       -1, &stmt, nullptr)
                    == SQLITE_OK);
             assert(sqlite3_step(stmt) == SQLITE_ROW);
-            linkedTracks = sqlite3_column_int(stmt, 0);
+            allLinks = sqlite3_column_int(stmt, 0);
             sqlite3_finalize(stmt);
             sqlite3_close(handle);
         }
-        assert(linkedTracks > 3 && "the fixture's own links to STICK are among them");
-        for (const char *name : {"one.jpg", "two.jpg"}) {
+        assert(allLinks > 5 && "the fixture's own links to STICK are among them");
+        for (const char *name : {"one.jpg", "two.jpg", "theirs.jpg"}) {
             const fs::path image = stick / "PIONEER" / "Artwork" / "00001" / name;
             fs::create_directories(image.parent_path());
             std::ofstream(image, std::ios::binary) << "\xFF\xD8\xFF" << name;
         }
         const std::map<std::int64_t, Row> rowsBefore = albumArt(proofDb);
+        const LinksSource source{"A", [](const std::string &picture, std::uint64_t size) {
+                                     return size == 3 + 7
+                                         && (picture == "PIONEER/Artwork/00001/one.jpg" || picture == "PIONEER/Artwork/00001/two.jpg");
+                                 }};
         const LabelProofArtwork proof =
-            makeArtworkLinksLabelProof(pathToUtf8(stick / "Engine Library"), c.label, room ? 0 : 80, room ? 0 : 64);
+            makeArtworkLinksLabelProof(pathToUtf8(stick / "Engine Library"), source, c.label, room ? 0 : 80, room ? 0 : 64);
         if (!proof.error.empty()) {
             std::cerr << proof.error << "\n";
         }
         assert(proof.error.empty());
-        assert(proof.linkedTracks == linkedTracks);
+        assert(proof.linkedTracks == 4);
+        assert(proof.otherSticks == allLinks - 4);
+        assert(proof.otherPicture == 1);
         assert(proof.bytesNeeded == 2 * (3 + 7));
         assert(proof.noRoom == !room);
         assert(proof.copied == (room ? 2 : 0));
-        assert(proof.renamed == (named ? linkedTracks - proof.copied : 0));
-        assert(proof.left == (named ? 0 : linkedTracks - proof.copied));
+        assert(proof.renamed == (named ? 3 - proof.copied : 0));
+        assert(proof.left == (named ? 0 : 3 - proof.copied));
         sqlite3 *handle = nullptr;
         assert(sqlite3_open_v2(pathToUtf8(proofDb).c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
         const auto artOf = [&](int track) {
@@ -346,41 +357,26 @@ int main()
             assert(artOf(1) == withImage1 && artOf(2) == withImage2);
             assert(!fs::exists(stick / "Engine Library" / "Artwork") || fs::is_empty(stick / "Engine Library" / "Artwork"));
         }
-        assert(artOf(3) == without);
-        const std::string prefix = "image://fileart//media/";
+        assert(artOf(3) == without && artOf(4) == third && artOf(5) == notOurs);
         if (named) {
             assert(rowsAfter.at(without).hash == "image://fileart//media/C/PIONEER/Artwork/00001/gone.jpg");
-            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "A", &error) == 0 && "no row names A any more");
-            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "ELSEWHERE", &error) == 0);
-            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "STICK", &error) == 0
-                   && "nor the third name the library carried");
+            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "A", &error) == 1 && "only the one with another picture here");
             if (!room) {
                 assert(rowsAfter.at(withImage2).hash == "image://fileart//media/C/PIONEER/Artwork/00001/two.jpg");
             }
         } else {
             assert(rowsAfter.at(without) == rowsBefore.at(without) && "no name to rename it to: left as it was");
-            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "STICK", &error)
-                   == countImportedArtworkLinks(pathToUtf8(db), "STICK", &error));
         }
         for (const auto &[id, row] : rowsBefore) {
             if (id == withImage1 || id == withImage2 || id == without) {
                 continue;
             }
-            if (row.hash.starts_with(prefix)) {
-                // A link of the fixture's own: renamed on a named stick,
-                // with every byte after the name kept; left on an unnamed one.
-                const Row &after = rowsAfter.at(id);
-                const std::string tail = row.hash.substr(row.hash.find('/', prefix.size()));
-                assert(after.hashType == row.hashType);
-                assert(after.hash == (named ? prefix + "C" + tail : row.hash));
-            } else {
-                assert(rowsAfter.at(id) == row && "the library's other rows are untouched");
-            }
+            assert(rowsAfter.at(id) == row && "every other row, the links to other sticks among them, is untouched");
         }
         sqlite3_close(handle);
     }
-    std::cout << "case 5 (label-proof copies what it can, renames the rest whichever stick they name, refuses to "
-                 "fill a full stick, and renames nothing on a stick without a name) OK\n";
+    std::cout << "case 5 (label-proof copies what it can, renames the rest of the source's links, leaves those of "
+                 "other sticks, refuses to fill a full stick, and renames nothing on a stick without a name) OK\n";
 
     std::cout << "All engine_artwork_relabel tests passed." << std::endl;
     return 0;
