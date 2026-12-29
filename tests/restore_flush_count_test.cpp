@@ -797,9 +797,84 @@ int main()
             std::cout << "gone at look " << goneAtLook << ": " << gone.writeErrors[0] << "\n";
             assert(gone.writeErrors[0].find("another program") == std::string::npos);
             assert(gone.writeErrors[0].find("the restored copy was left") == std::string::npos);
-            assert(gone.writeErrors[0].find("the file on the drive was left as it was") != std::string::npos);
+            assert(gone.writeErrors[0]
+                   == "could not replace Contents/one.mp3: Seabass's new copy of it was gone before it could take its place, "
+                      "as when a stick is pulled; the file on the drive was left as it was. Restore again to replace it.");
         }
-        std::cout << "case gone at the rename (the reason is the system's, and the older file stays) OK\n";
+
+        // What is at the song's name was taken away for a second try, and
+        // that fails too: the text says that it is missing now, and names the
+        // new copy only where it was seen. Looks: 1 the first try, 2 after
+        // it, 3 the second try, 4 after that.
+        for (const bool copyGoes : {true, false}) {
+            fs::remove_all(song);
+            writeFile(song, old, 1'600'000'000);
+            int looks = 0;
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = [&](const fs::path &temp) {
+                if (!seabass::pathToUtf8(temp.filename()).starts_with("one.mp3")) {
+                    return;
+                }
+                if (++looks == 1) {
+                    fs::remove(song);
+                    fs::create_directory(song);  // refuses the first rename
+                } else if (looks == 3 && copyGoes) {
+                    fs::remove(temp);
+                } else if (looks == 3) {
+                    assert(!fs::exists(song) && "taken away for the second try");
+                    fs::create_directories(song / "not empty");
+                }
+            };
+            const RestoreSummary missing = RestoreStickBackup::execute(f.restore);
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+            assert(looks == (copyGoes ? 3 : 4) && missing.writeErrors.size() == 1);
+            const std::string &said = missing.writeErrors[0];
+            std::cout << "the old file taken away, " << (copyGoes ? "the new one gone: " : "the new one refused: ") << said << "\n";
+            assert(said.find("; the file is missing from the drive now") != std::string::npos);
+            assert((said.find("Restore again to put it back.") != std::string::npos) == copyGoes);
+            assert((said.find("the restored copy was left as one.mp3.seabass-restore-tmp") != std::string::npos) == !copyGoes);
+            fs::path temp = song;
+            temp += ".seabass-restore-tmp";
+            assert(fs::exists(temp) == !copyGoes && "what it says was left is there");
+            fs::remove(temp);
+        }
+
+#if !defined(_WIN32)
+        // The new copy can't be looked at (a folder that is a link to itself
+        // answers every look with an error): nothing is said of where it is.
+        {
+            fs::remove_all(song);
+            writeFile(song, old, 1'600'000'000);
+            const fs::path contents = song.parent_path();
+            fs::path aside = f.target;
+            aside += ".contents";
+            bool looped = false;
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = [&](const fs::path &temp) {
+                if (!looped && seabass::pathToUtf8(temp.filename()).starts_with("one.mp3")) {
+                    fs::rename(contents, aside);
+                    fs::create_symlink(contents.filename(), contents);
+                    looped = true;
+                }
+            };
+            const RestoreSummary unseen = RestoreStickBackup::execute(f.restore);
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+            fs::remove(contents);
+            fs::rename(aside, contents);
+            assert(looped && !unseen.writeErrors.empty());
+            std::string said;
+            for (const std::string &error : unseen.writeErrors) {
+                if (error.starts_with("could not replace Contents/one.mp3")) {
+                    said = error;
+                }
+            }
+            std::cout << "the new copy can't be looked at: " << said << "\n";
+            assert(said.find("; the file on the drive was left as it was; Seabass could not look at its new copy") != std::string::npos);
+            assert(said.find("the restored copy was left") == std::string::npos);
+            assert(readFile(song) == old);
+        }
+#endif
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        assertSameTree(f.stick, f.target);
+        std::cout << "case gone at the rename (nobody is blamed, and only what is known is said) OK\n";
     }
 
     return 0;

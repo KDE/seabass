@@ -1990,21 +1990,30 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                 return infrastructure::placeWrittenFile(longPathSafe(temp), longPathSafe(destination), entry.size, ec);
             };
             WrittenFilePlaced placed = place();
+            std::error_code refused = ec;
             bool oldFileGone = false;
-            if (placed == WrittenFilePlaced::Refused) {
+            // What is at the temporary name after a refusal: only a copy that
+            // was seen there is said to be there.
+            const auto copySeen = [&] {
+                std::error_code look;
+                if (infrastructure::isStillAsWritten(longPathSafe(temp), entry.size, look)) {
+                    return true;
+                }
+                if (!look) {
+                    placed = WrittenFilePlaced::NotOurs;
+                } else if (look == std::errc::no_such_file_or_directory) {
+                    placed = WrittenFilePlaced::Gone;
+                }
+                return false;
+            };
+            bool seen = placed == WrittenFilePlaced::Refused && copySeen();
+            if (seen) {
                 // Windows will not replace a read-only file: take it away
                 // first, but only with the new one still there to follow it.
-                const std::error_code refused = ec;
-                if (infrastructure::isStillAsWritten(longPathSafe(temp), entry.size, ec)) {
-                    oldFileGone = fs::remove(longPathSafe(destination), ec);
-                    placed = place();
-                } else if (!ec) {
-                    placed = WrittenFilePlaced::NotOurs;
-                } else if (ec == std::errc::no_such_file_or_directory) {
-                    placed = WrittenFilePlaced::Gone;
-                } else {
-                    ec = refused;
-                }
+                oldFileGone = fs::remove(longPathSafe(destination), ec);
+                placed = place();
+                refused = ec;
+                seen = placed == WrittenFilePlaced::Refused && copySeen();
             }
             const char *const oldFile = oldFileGone ? "; the file is missing from the drive now"
                                                     : "; the file on the drive was left as it was";
@@ -2014,16 +2023,19 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                        + " before it got its name" + oldFile;
             }
             if (placed == WrittenFilePlaced::Gone) {
-                return "could not replace " + entry.name + ": " + ec.message() + oldFile;
+                return "could not replace " + entry.name
+                       + ": Seabass's new copy of it was gone before it could take its place, as when a stick is pulled" + oldFile
+                       + (oldFileGone ? ". Restore again to put it back." : ". Restore again to replace it.");
             }
             if (placed == WrittenFilePlaced::Refused) {
                 // The old file may be gone by now: the temporary file is the one copy left then, and stays.
-                // The leftover sweep of this same run must not take it: it is told of it here.
+                // The leftover sweep of this same run must not take it, seen or not: it is told of it here.
                 if (keptTemps != nullptr) {
                     keptTemps->push_back(normalizedPathKey(pathToGenericUtf8(temp)));
                 }
-                return "could not replace " + entry.name + ": " + ec.message() + "; the restored copy was left as "
-                       + pathToUtf8(temp.filename());
+                return "could not replace " + entry.name + ": " + refused.message() + oldFile
+                       + (seen ? "; the restored copy was left as " + pathToUtf8(temp.filename())
+                               : std::string("; Seabass could not look at its new copy"));
             }
         }
         fs::last_write_time(longPathSafe(destination), fromUnixSeconds(entry.mtimeUnix), ec);

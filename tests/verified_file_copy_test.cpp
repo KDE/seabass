@@ -145,7 +145,16 @@ int main()
         seabass::infrastructure::beforePlacingWrittenFileForTesting = [](const fs::path &temp) { fs::remove(temp); };
         const FileCopyResult gone = copyFileVerified(computer / "swapped.mp3", stick / "Contents" / "swapped.mp3", {});
         seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
-        assert(!gone.copied && !gone.error.empty() && gone.error.find("another program") == std::string::npos);
+        const std::string goneText = "could not place swapped.mp3: its new copy was gone from the stick before it got its name. "
+                                     "Check that the stick is plugged in, then import it again.";
+        assert(!gone.copied && gone.error == goneText);
+        assert(!fs::exists(stick / "Contents" / "swapped.mp3"));
+
+        // The same when it goes after that look, right before the rename.
+        FileCopyOptions lateGone;
+        lateGone.beforePlacing = [&](auto &&...) { fs::remove(swapped); };
+        const FileCopyResult late = copyFileVerified(computer / "swapped.mp3", stick / "Contents" / "swapped.mp3", lateGone);
+        assert(!late.copied && late.error == goneText);
         assert(!fs::exists(stick / "Contents" / "swapped.mp3"));
         std::cout << "case 1b (a folder at the temporary name does not become the song) OK\n";
     }

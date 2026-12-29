@@ -77,7 +77,8 @@ enum class WrittenFilePlaced
     Yes,
     NotOurs,  // something else is at the temporary name: nothing was renamed
     Gone,     // nothing is there, as on a stick that was pulled; `error` says so
-    Refused,  // the look or the rename failed, `error` says why
+    Refused,  // the look or the rename failed, `error` says why: a stick that
+              // was pulled can give this too, with an error of its own
 };
 
 // Gives `temp`, which a StickFileWriter wrote with `size` bytes, its name,

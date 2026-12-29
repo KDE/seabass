@@ -223,6 +223,10 @@ int main()
                     ++present;
                 }
             }
+            if (!finished && now.count(replaced) == 0) {
+                ++problems;
+                std::cerr << style << " at report " << pullAt << ": " << replaced << " is gone, neither the older one nor the backup's is there\n";
+            }
             if (finished && present != original.size()) {
                 ++problems;
                 std::cerr << style << " at report " << pullAt << ": reported Restored with " << present << " of " << original.size()

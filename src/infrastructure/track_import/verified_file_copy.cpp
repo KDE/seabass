@@ -257,7 +257,15 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         if (refusedPlace(destination)) {
             return fail(result.error);
         }
+        // Nothing at the temporary name is no other program's doing (#524).
+        const auto copyGone = [&] {
+            return fail("could not place " + name + ": its new copy was gone from the stick before it got its name. "
+                        + "Check that the stick is plugged in, then import it again.");
+        };
         if (!isStillAsWritten(longPathSafe(temp), size, ec)) {
+            if (ec == std::errc::no_such_file_or_directory) {
+                return copyGone();
+            }
             return fail("could not place " + name + ": "
                         + (ec ? ec.message() : std::string("another program changed its temporary file")));
         }
@@ -271,6 +279,9 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
             return fail(name + " is on the stick already; not replaced");
         }
         if (placed.status != NoReplaceRename::Status::Renamed) {
+            if (fs::symlink_status(longPathSafe(temp), ec).type() == fs::file_type::not_found) {
+                return copyGone();
+            }
             return fail("could not place " + name + ": " + placed.error);
         }
         if (placed.oldNameRemains) {
