@@ -1234,6 +1234,64 @@ void anotherTargetThanTheOnePicked()
     }
 }
 
+// The same for an exact copy: a stick exchanged under the open dialog is
+// refused, and a file counted since it opened stays (#631, #626).
+void aCopyGoesByWhatItsDialogOpenedWith()
+{
+    for (const bool anotherStick : {true, false}) {
+        const std::string what = std::string("copy, while the dialog is open ") + (anotherStick ? "another stick" : "one file more");
+        Fixture f;
+        const fs::path target = f.root / "TARGET";
+        writeFile(target / "of-this-stick.txt", "remove me");
+        seabass::infrastructure::paths::setStickRootRuleForTesting([target](const fs::path &root) { return root == target; });
+        std::atomic<bool> exchanged = false;
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&exchanged, target](const QString &root) {
+            seabass::gui::EditSessionRegistry::ProbedIdentity stick;
+            stick.strong = seabass::gui::pathFromQString(root) == target;
+            stick.id = !stick.strong ? QString() : exchanged ? QStringLiteral("uuid-O") : QStringLiteral("uuid-T");
+            return stick;
+        });
+        seabass::gui::CloneStickController::setStickReaderForTesting([](const QString &) {
+            seabass::infrastructure::system::StickHardwareInfo info;
+            info.stickIdentifier = "uuid-A";
+            return info;
+        });
+        seabass::gui::CloneStickController clone;
+        const auto wait = [&clone] {
+            for (int i = 0; i < 3000 && (clone.busy() || clone.previewing()); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!clone.busy() && !clone.previewing());
+        };
+        clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
+                        QStringLiteral("TARGET"), pathToQString(f.backups));
+        wait();
+        const int before = clone.preview().value(QStringLiteral("restoreExtras")).toInt();
+        clone.confirming();
+        writeFile(target / "came-since.txt", "keep me");
+        exchanged = anotherStick;
+        clone.refresh();
+        wait();
+        expect(clone.preview().value(QStringLiteral("restoreExtras")).toInt() == before + 1, what + ": the page counted again");
+        clone.start(true);
+        wait();
+        const std::string said = " (" + clone.errorMessage().toStdString() + " | "
+            + clone.result().value(QStringLiteral("status")).toString().toStdString() + " | "
+            + clone.result().value(QStringLiteral("message")).toString().toStdString() + ")";
+        expect(fs::exists(target / "came-since.txt"), what + ": what nobody confirmed is still there" + said);
+        if (anotherStick) {
+            expect(fs::exists(target / "of-this-stick.txt") && !fs::exists(target / "PIONEER"), what + ": not touched" + said);
+            expect(clone.errorMessage().contains(QStringLiteral("Another stick is where USB stick TARGET was"))
+                       && clone.errorMessage().contains(QStringLiteral("The target was not touched.")),
+                   what + ": said, with a way on" + said);
+        }
+        seabass::gui::CloneStickController::setStickReaderForTesting({});
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
+        seabass::infrastructure::paths::setStickRootRuleForTesting({});
+    }
+}
+
 // The drive is looked at again while the confirmation is open, as the drive
 // list does when it hears of a stick: the dialog was opened for what was there
 // before (#631, #626).
@@ -1410,6 +1468,7 @@ int main(int argc, char **argv)
     pulledDuringAClone();
     anotherTargetThanTheOnePicked();
     anotherTargetThanTheOneRestoredTo();
+    aCopyGoesByWhatItsDialogOpenedWith();
     aRestoreGoesByWhatItsDialogOpenedWith();
     pulledCloneRunsAgainWhenTheStickIsBack();
     pullHeardLateCountsOnlyWhenTheBackupBrokeOff();

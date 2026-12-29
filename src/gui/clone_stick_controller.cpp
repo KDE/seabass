@@ -8,6 +8,7 @@
 #include "gui/sleep_inhibitor.hpp"
 #include "clone_stick_controller.hpp"
 
+#include <utility>
 #include <QFileInfo>
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
@@ -176,7 +177,7 @@ CloneStickController::CloneStickController(QObject *parent) : QObject(parent)
     connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] {
         // What was confirmed for the run the pull cut short, whatever the
         // stick holds by now (#631).
-        m_previewExtras = m_confirmedExtras;
+        m_extrasInDialog = m_confirmedExtras;
         start(m_lastExact);
     });
     connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, &CloneStickController::carryOnChanged);
@@ -226,6 +227,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     m_sourceIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_sourceRoot);
     m_halfRestoredConfirmedFor.clear();
     m_previewExtras = {};
+    m_extrasInDialog.reset();
     m_targetIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_targetRoot);
     m_target = EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
@@ -548,8 +550,8 @@ void CloneStickController::start(bool exact)
     m_archiveOnTarget = archiveDirIsOnStick(archiveDir, m_targetRoot);
     m_writeHold.setActivity(QStringLiteral("clone"), {}, {m_sourceLabel, m_targetLabel});
     if (auto refusal = m_writeHold.acquire({sourceId, targetId}, m_sourceLabel,
-                                          [this, exact, confirmed = m_previewExtras] {
-                                              m_previewExtras = confirmed;
+                                          [this, exact, confirmed = m_extrasInDialog.value_or(m_previewExtras)] {
+                                              m_extrasInDialog = confirmed;
                                               start(exact);
                                           },
                                           {m_sourceRoot, m_targetRoot}, {m_sourceIdAtRead, m_targetIdAtRead},
@@ -580,7 +582,7 @@ void CloneStickController::start(bool exact)
     CloneStickOptions options = baseOptions();
     options.exact = exact;
     // Only what was counted when the person confirmed is removed (#631).
-    m_confirmedExtras = m_previewExtras;
+    m_confirmedExtras = std::exchange(m_extrasInDialog, std::nullopt).value_or(m_previewExtras);
     options.confirmedExtras = m_confirmedExtras;
     options.cancel = m_cancel;
     options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QObject>
@@ -141,6 +142,10 @@ public:
     // source: its backup step would update the source's backup from the
     // half-restored stick, and the target would get the half library (#232).
     Q_INVOKABLE void start(bool exact);
+    // The confirmation opens: what it says would be removed is what the next
+    // start() removes at most, whatever is counted by the time it is
+    // answered (#631). The target is the one configured, as ever.
+    Q_INVOKABLE void confirming() { m_extrasInDialog = m_previewExtras; }
     // The answer "Copy Anyway": starts and does not ask again for this
     // source until the page is configured anew.
     Q_INVOKABLE void startAnyway(bool exact);
@@ -224,6 +229,7 @@ private:
     // What an exact copy would remove as the page shows its number, and as
     // it was when the copy that runs, or ran last, was confirmed (#631).
     application::RestoreExtras m_previewExtras;
+    std::optional<application::RestoreExtras> m_extrasInDialog;
     application::RestoreExtras m_confirmedExtras;
     QString m_blockedBy;
     bool m_cloning = false;

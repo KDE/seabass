@@ -65,6 +65,7 @@ TestCase {
             calls: [],
             configure: function(sl, rb, en, tm, tl, dir) { this.calls.push("configure:" + sl + ":" + rb + ":" + en + ":" + tm + ":" + tl + ":" + dir); },
             refresh: function() { this.calls.push("refresh"); },
+            confirming: function() { this.calls.push("confirming"); },
             start: function(exact) { this.calls.push("start:" + exact); },
             startAnyway: function(exact) { this.calls.push("startAnyway:" + exact); },
             cancel: function() { this.calls.push("cancel"); },
@@ -192,6 +193,8 @@ TestCase {
         compare(accept.enabled, true);
         accept.clicked();
         compare(page.controller.calls.indexOf("start:true") >= 0, true);
+        compare(page.controller.calls.filter(function(call) { return call === "confirming"; }).length, 1);
+        verify(page.controller.calls.indexOf("confirming") < page.controller.calls.indexOf("start:true"), "held as it opened");
     }
 
     // An exact clone removes nothing when its backup could not read the
