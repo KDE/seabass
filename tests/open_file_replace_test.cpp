@@ -1221,6 +1221,25 @@ int main()
         // and the put-back of a database.
         using infrastructure::ContentStamp;
         using infrastructure::MayReplace;
+#if defined(__linux__)
+        {
+            // It can't be looked at any more once nobody has it: that is not
+            // said to be a change (#577).
+            const Stick stick("let_go_and_not_looked_at");
+            fs::last_write_time(stick.db, fs::file_time_type::clock::now() - 1h);
+            ContentStamp stamp = ContentStamp::of(stick.db);
+            const auto now = infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100);
+            infrastructure::whoHasOpenForTesting() = [&](const std::string &) {
+                fs::remove(stick.db);
+                fs::create_symlink("m.db", stick.db);  // to itself
+                return infrastructure::FileHolders{infrastructure::FileHolders::Answer::Nobody, {}};
+            };
+            const auto since = stamp.contentSince(stick.db, now);
+            infrastructure::whoHasOpenForTesting() = nullptr;
+            check(!infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100).looked, "the precondition: it can't be looked at");
+            check(since == ContentStamp::Since::CannotTell, "not looked at once nobody has it: can't tell, not Changed");
+        }
+#endif
         for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
             const Stick stick("let_go_between_stamp");
             const std::string theirs = oneByteOther(stick);
