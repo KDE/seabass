@@ -1653,6 +1653,33 @@ int main(int argc, char **argv)
             check(controller.proposalCount() == 0, "16: and is not listed again");
             QObject::disconnect(feedback);
         }
+
+        // 16. A cover Engine links by its number alone may be another song's
+        // since a newer export, and the store would keep it (#644).
+        {
+            testing::detail::setPathEnv("SEABASS_HOME", scratch / "home-16");
+            const fs::path picture = root / "PIONEER" / "Artwork" / "00001" / "a644.jpg";
+            fs::create_directories(picture.parent_path());
+            std::ofstream(picture, std::ios::binary) << "\xFF\xD8\xFF another song's";
+            check(local::MetadataStore::canTakeArtwork(pathToUtf8(picture)), "16: the store would take the picture");
+            sqlite3 *handle = nullptr;
+            const std::string link = "INSERT OR REPLACE INTO AlbumArt (id, hash) VALUES (90644, 'image://fileart//media/"
+                + pathToUtf8(root.filename()) + "/PIONEER/Artwork/00001/a644.jpg'); "
+                  "UPDATE Track SET albumArtId = 90644 WHERE id = (SELECT min(id) FROM Track);";
+            const bool linked = sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK
+                && sqlite3_exec(handle, link.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+            sqlite3_close(handle);
+            check(linked && setEngineComment(db, "case 644"), "16: the first Engine row links to it");
+            at += std::chrono::minutes(1);
+            std::error_code timeEc;
+            fs::last_write_time(db, at, timeEc);
+            run.scan();
+            const auto &offered = controller.proposals()->proposals();
+            const auto row = std::find_if(offered.begin(), offered.end(),
+                                          [](const auto &p) { return p.stickTrack.comment == "case 644"; });
+            check(row != offered.end(), "16: the track is offered");
+            check(row != offered.end() && row->stickTrack.artworkPath.empty(), "16: without the picture of that number");
+        }
         gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
     std::cout << "metadata_backup_controller_test: GUI path on " << stored << " tracks: scan with " << toKeep

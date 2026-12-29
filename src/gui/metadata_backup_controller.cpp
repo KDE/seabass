@@ -153,8 +153,11 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
         // offered on every run: store() finds nothing to copy, so the row
         // never gets one. Seen on a real stick. Dropped here, before the
         // plan, so the plan stays free of filesystem questions.
+        // Nor one that may be another song's (#644): the store keeps the
+        // first cover it gets.
         for (auto &track : stickTracks) {
-            if (!track.artworkPath.empty() && !MetadataStore::canTakeArtwork(track.artworkPath)) {
+            if (!track.artworkPath.empty()
+                && (track.artworkByNumber || !MetadataStore::canTakeArtwork(track.artworkPath))) {
                 track.artworkPath.clear();
             }
         }
