@@ -1727,6 +1727,67 @@ int main()
     }
 
 
+    // ---- A database that goes takes its -shm with it ----
+    // The walk lists no -shm, so none is counted as an extra: it stayed, and
+    // its folder with it, after every exact restore. One beside a database or
+    // a log that stays is left alone.
+    {
+        Fixture f("exact-shm");
+        const auto put = [&f](const char *folder, const char *name) {
+            writeFile(f.target / folder / name, "not in the backup", 1'600'000'000);
+        };
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        put("Extra Library", "s.db");
+        put("Extra Library", "s.db-wal");
+        put("Extra Library", "s.db-shm");
+        // What an exact restore of an earlier version left.
+        put("Emptied Library", "old.db-shm");
+        put("Contents", "alone.db-shm");
+        put("Engine Library/Database2", "m.db-shm");
+        const RestorePreview preview = RestoreStickBackup::preview(f.restore);
+        assert(preview.extras == 4 && "two folders, the database and its log");
+
+        const RestoreSummary overlay = RestoreStickBackup::execute(f.restore);
+        assert(overlay.status == RestoreSummary::Status::Restored);
+        assert(fs::exists(f.target / "Extra Library" / "s.db-shm") && fs::exists(f.target / "Contents" / "alone.db-shm")
+               && "an overlay removes none");
+
+        put("Engine Library/Database2", "m.db-shm");
+        RestoreOptions exact = f.restore;
+        exact.exact = true;
+        // A program makes its database again while the restore removes files.
+        put("Used Library", "u.db");
+        put("Used Library", "u.db-shm");
+        seabass::application::restoreBeforeRemovingExtraHookForTesting = [&](const fs::path &path) {
+            if (path.filename() == "u.db") {
+                put("Used Library", "u.db-wal");
+            }
+        };
+        const RestoreSummary busy = RestoreStickBackup::execute(exact);
+        seabass::application::restoreBeforeRemovingExtraHookForTesting = nullptr;
+        assert(!fs::exists(f.target / "Extra Library") && "the -shm went with its database, so the folder went");
+        assert(!fs::exists(f.target / "Emptied Library") && !fs::exists(f.target / "Contents" / "alone.db-shm")
+               && "one without a database goes as well");
+        assert(fs::exists(f.target / "Engine Library" / "Database2" / "m.db-shm") && "the backup has its database");
+        assert(fs::exists(f.target / "Used Library" / "u.db-wal") && fs::exists(f.target / "Used Library" / "u.db-shm")
+               && "beside a log it stays");
+        assert(busy.extrasRemoved == preview.extras + 1 && "no -shm is in the number");
+
+        const RestoreSummary again = RestoreStickBackup::execute(exact);
+        for (const std::string &warning : again.warnings) {
+            std::cerr << "  " << warning << "\n";
+        }
+        assert(again.status == RestoreSummary::Status::Restored && again.warnings.empty());
+        assert(!fs::exists(f.target / "Used Library"));
+
+        // Nothing else to remove: it goes all the same.
+        put("Contents", "alone.db-shm");
+        const RestoreSummary last = RestoreStickBackup::execute(exact);
+        assert(last.status == RestoreSummary::Status::Restored && last.extrasRemoved == 0);
+        assert(!fs::exists(f.target / "Contents" / "alone.db-shm"));
+        std::cout << "case exact-shm (a -shm goes with its database, or when that is gone already) OK\n";
+    }
+
     // ---- An exact restore that could not write everything removes nothing ----
     // An extra can be the stick's own copy of a file whose backup copy failed
     // to write, under a spelling of its name the restore does not recognise.

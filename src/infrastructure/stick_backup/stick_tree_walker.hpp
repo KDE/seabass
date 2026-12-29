@@ -58,6 +58,9 @@ struct TreeWalk
     // `entries`, so no backup stores one, but listed here so a restore
     // can remove the ones a stopped run left behind.
     std::vector<std::string> restoreLeftovers;
+    // SQLite's -shm files, never in `entries` either: an exact restore
+    // removes the ones whose database is gone.
+    std::vector<std::string> shmFiles;
 };
 
 // What a restore names its own transient files on the target: a file

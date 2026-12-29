@@ -1231,7 +1231,8 @@ std::optional<bool> sameFileOnTarget(const fs::path &a, const fs::path &b)
 std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const RestorePlan &plan,
                                         std::vector<std::string> *restoreLeftovers = nullptr,
                                         std::vector<std::string> *undecided = nullptr,
-                                        std::set<std::string> *keptSpellings = nullptr)
+                                        std::set<std::string> *keptSpellings = nullptr,
+                                        std::vector<std::string> *shmFiles = nullptr)
 {
     // Key -> the backup's own spelling, so a match that is only a match
     // after folding can be put to the filesystem (below).
@@ -1250,6 +1251,16 @@ std::vector<std::string> extrasOnTarget(const fs::path &targetRoot, const Restor
     TreeWalk walk = walkStickTree(targetRoot, CancellationToken::none());
     if (restoreLeftovers != nullptr) {
         *restoreLeftovers = walk.restoreLeftovers;
+    }
+    // No walk lists a -shm as a file of the stick, so none is counted. It is
+    // of no use without its database: the removal takes it once that is gone.
+    if (shmFiles != nullptr) {
+        for (const std::string &shm : walk.shmFiles) {
+            const std::string main = shm.substr(0, shm.size() - std::string_view("-shm").size());
+            if (fileKeys.count(normalizedPathKey(main)) == 0) {
+                shmFiles->push_back(shm);
+            }
+        }
     }
     for (const TreeEntry &entry : walk.entries) {
         const std::string &path = entry.relativePath;
@@ -2477,6 +2488,37 @@ std::set<std::string> setsWritten(const RestorePlan &plan, const std::set<std::s
     return mains;
 }
 
+// The order an exact restore removes in: the longest path first, so a folder
+// comes after what is in it. A -shm comes after every other file of its
+// folder and before the folder: by then its database is gone, or it stays.
+void sortForRemoval(std::vector<std::string> &paths)
+{
+    const auto rank = [](const std::string &path) {
+        if (!engine::isSqliteShmFile(path)) {
+            return path.size();
+        }
+        const std::size_t slash = path.rfind('/');  // path-ok: a file path
+        return slash == std::string::npos ? std::size_t{0} : slash + 1;
+    };
+    std::sort(paths.begin(), paths.end(),
+              [&rank](const std::string &a, const std::string &b) { return rank(a) > rank(b); });
+}
+
+// Whether neither the database this -shm is of nor a log of it is there. One
+// that cannot be looked at counts as there.
+bool shmIsAlone(const fs::path &targetRoot, const std::string &shm)
+{
+    const std::string main = shm.substr(0, shm.size() - std::string_view("-shm").size());
+    for (const char *suffix : {"", "-wal", "-journal"}) {
+        std::error_code ec;
+        if (fs::symlink_status(longPathSafe(targetRoot / seabass::pathFromUtf8(main + suffix)), ec).type()
+            != fs::file_type::not_found) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // A counted file that is another one by the time it would go.
 std::string keptAsChanged(const std::string &extra, bool isCopy)
 {
@@ -2961,8 +3003,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     std::vector<std::string> leftoversOnTarget;
     std::vector<std::string> undecidedOnTarget;
     std::set<std::string> keptSpellings = plan.keptSpellings;
+    std::vector<std::string> shmFiles;
     std::vector<std::string> extras =
-        options.exact ? extrasOnTarget(options.targetRoot, plan, &leftoversOnTarget, &undecidedOnTarget, &keptSpellings)
+        options.exact ? extrasOnTarget(options.targetRoot, plan, &leftoversOnTarget, &undecidedOnTarget, &keptSpellings, &shmFiles)
                       : std::vector<std::string>{};
     // A backup that did not read the whole stick leaves out what it could
     // not read, and the stick may well hold it: nothing is extra then, in
@@ -2973,6 +3016,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                        + ", so Seabass cannot tell which files are extra.");
         }
         extras.clear();
+        shmFiles.clear();
         undecidedOnTarget.clear();
     }
     summary.targetIsStick = options.targetIsStick;
@@ -2984,6 +3028,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         summary.warnings.push_back(std::string("not everything an earlier restore or copy wrote reached this USB Stick")
                                    + (extras.empty() ? "" : ", so nothing was removed from it"));
         extras.clear();
+        shmFiles.clear();
         undecidedOnTarget.clear();
     }
 
@@ -3954,7 +3999,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         summary.warnings.push_back(std::to_string(extras.size())
                                    + " file(s) or folder(s) not in the backup were left in place, because not "
                                      "everything in the backup could be restored");
-    } else if (options.exact && !extras.empty()) {
+    } else if (options.exact && summary.writeErrors.empty() && summary.rejected.empty()
+               && (!extras.empty() || !shmFiles.empty())) {
         // The writing took a while: these are the files of the stick that was
         // there before it.
         const TargetLook beforeRemoving = lookAtTarget(asPicked, refusal);
@@ -3984,8 +4030,6 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             return summary;
         }
         report(RestoreProgress::Phase::Removing);
-        // Files first, then directories deepest-first so they are empty.
-        std::sort(extras.begin(), extras.end(), [](const std::string &a, const std::string &b) { return a.size() > b.size(); });
         // Their folders stay without a warning of their own.
         std::vector<std::string> keptUnsure = undecidedOnTarget;
         keptUnsure.insert(keptUnsure.end(), keptSpellings.begin(), keptSpellings.end());
@@ -4022,10 +4066,23 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                              [&left](const std::string &extra) { return left.count(extra) == 0; });
             }
         }
-        for (const std::string &extra : extras) {
+        // Files first, then directories deepest-first so they are empty.
+        std::vector<std::string> toRemove = extras;
+        toRemove.insert(toRemove.end(), shmFiles.begin(), shmFiles.end());
+        sortForRemoval(toRemove);
+        for (const std::string &extra : toRemove) {
             fs::path target = options.targetRoot / seabass::pathFromUtf8(extra);
             const bool isDirectory = fs::is_directory(longPathSafe(target), ec);
             ec.clear();
+            if (!isDirectory && engine::isSqliteShmFile(extra)) {
+                std::string shmFailure;
+                if (!targetGone() && shmIsAlone(options.targetRoot, extra)
+                    && !infrastructure::removeEntry(target, shmFailure) && !targetGone()) {
+                    summary.warnings.push_back(extra + " could not be removed: " + shmFailure
+                                               + ". It is left over from a database that is gone. Remove it by hand");
+                }
+                continue;
+            }
             if (isDirectory && std::any_of(keptUnsure.begin(), keptUnsure.end(), [&extra](const std::string &kept) {
                     return kept.size() > extra.size() && kept.compare(0, extra.size() + 1, extra + "/") == 0;
                 })) {

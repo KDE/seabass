@@ -435,6 +435,8 @@ TreeWalk walkStickTree(const fs::path &root, application::CancellationToken canc
         if (isExcludedFromBackup(relative, isDirectory)) {
             if (!isDirectory && fs::is_regular_file(linkStatus) && isRestoreLeftover(relative)) {
                 walk.restoreLeftovers.push_back(relative);
+            } else if (!isDirectory && fs::is_regular_file(linkStatus) && engine::isSqliteShmFile(lastComponent(relative))) {
+                walk.shmFiles.push_back(relative);
             }
             continue;
         }
