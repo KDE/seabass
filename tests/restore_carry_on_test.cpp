@@ -1390,6 +1390,11 @@ void anExactRestoreAsksAgainForFilesItDidNotCount()
 {
     const std::string what = "Exact, files added after the preview: ";
     Fixture f(false, true);
+    // The older library is an hour older too: files of the backup's size,
+    // made in the same second as its own, are taken for the backup's.
+    for (const char *file : {"Contents/a.mp3", "PIONEER/rekordbox/export.pdb"}) {
+        fs::last_write_time(f.target / file, fs::last_write_time(f.source / file) - std::chrono::hours(1));
+    }
     RestoreStickBackupController page;
     QStringList outcomes;
     QObject::connect(&page, &RestoreStickBackupController::outcome, &page,

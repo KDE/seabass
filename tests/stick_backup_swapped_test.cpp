@@ -1705,13 +1705,17 @@ void theRowTurnsAfterNoAnswerAtTheNewCount()
         std::atomic<bool> exchanged{false};
         std::atomic<int> hanging{0};
     };
+    // The drive list has it as a stick, so it is written to only while it is
+    // one: a mounted drive, or a folder this rule takes for one.
+    const fs::path target = seabass::testing::scratchRoot() / "stick_backup_swapped_test" / "TARGET";
+    seabass::infrastructure::paths::setStickRootRuleForTesting([target](const fs::path &root) { return root == target; });
     for (const bool exchanged : {true, false}) {
         const auto list = std::make_shared<List>();
-        media::setStandInSticksForTesting([list] {
+        media::setStandInSticksForTesting([list, target] {
             DetectedStick stick;
             stick.mounted = true;
             stick.devicePath = "/dev/target1";
-            stick.mountPoint = seabass::pathToUtf8(seabass::testing::scratchRoot() / "stick_backup_swapped_test" / "TARGET");
+            stick.mountPoint = seabass::pathToUtf8(target);
             stick.label = stick.identity.label = "TARGET";
             stick.identity.filesystemUuid = list->exchanged ? "O" : "T";
             return std::vector<DetectedStick>{stick};
@@ -1768,6 +1772,7 @@ void theRowTurnsAfterNoAnswerAtTheNewCount()
         media::setStandInDriveAskedForTesting({});
         media::setStandInSticksForTesting({});
     }
+    seabass::infrastructure::paths::setStickRootRuleForTesting({});
 }
 
 // Asked a second and a third time, it is still the first stick that counts.
