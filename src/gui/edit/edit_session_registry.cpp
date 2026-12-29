@@ -1380,6 +1380,55 @@ application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &s
     return m_mediaController->lastKnownIdentity(stickRoot.toStdString()).value_or(application::StickIdentity{});
 }
 
+void EditSessionRegistry::setOpenPages(const QVariantList &pages)
+{
+    std::vector<PageStick> now;
+    for (const QVariant &listed : pages) {
+        const QVariantMap entry = listed.toMap();
+        auto *page = entry.value(QStringLiteral("page")).value<QObject *>();
+        const QString root = mountPointForPath(entry.value(QStringLiteral("path")).toString());
+        if (!page || root.isEmpty()) {
+            continue;
+        }
+        const auto isThis = [&](const PageStick &noted) { return noted.page == page && noted.root == root; };
+        if (std::any_of(now.begin(), now.end(), isThis)) {
+            continue;  // the other half of the same stick
+        }
+        const auto noted = std::find_if(m_pageSticks.begin(), m_pageSticks.end(), isThis);
+        // Without a number there is nothing to hold it to: asked again.
+        if (noted != m_pageSticks.end() && !noted->stick.strongId().empty()) {
+            now.push_back(*noted);
+            continue;
+        }
+        now.push_back({page, root, entry.value(QStringLiteral("label")).toString(), libraryIdForPath(root),
+                       stickIdentityAt(root)});
+    }
+    m_pageSticks = std::move(now);
+}
+
+bool EditSessionRegistry::swapped(const PageStick &opened) const
+{
+    return opened.page && opened.stick.isAnotherThan(stickIdentityAt(opened.root));
+}
+
+bool EditSessionRegistry::anotherStickAt(const QString &anyLibraryPath) const
+{
+    const std::string root = mountPointForPath(anyLibraryPath).toStdString();
+    return !root.empty() && std::any_of(m_pageSticks.begin(), m_pageSticks.end(), [&](const PageStick &opened) {
+        return application::samePath(opened.root.toStdString(), root) && swapped(opened);
+    });
+}
+
+QVariantMap EditSessionRegistry::swappedStick() const
+{
+    for (const PageStick &opened : m_pageSticks) {
+        if (swapped(opened)) {
+            return {{QStringLiteral("label"), opened.label}, {QStringLiteral("libraryId"), opened.libraryId}};
+        }
+    }
+    return {};
+}
+
 QVariantMap EditSessionRegistry::unfinishedRestoreAt(const QString &mountPoint)
 {
     const QString id = strongStickIdentityAt(mountPoint);

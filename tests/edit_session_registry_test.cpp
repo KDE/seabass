@@ -3528,6 +3528,74 @@ int main(int argc, char **argv)
         std::cout << "case 38 (#564: a playlist's delete stays behind its edits) OK" << std::endl;
     }
 
+    // Case 39 (#626): the sticks the open pages read. Another one at a
+    // page's place is noticed, for a page under the one in front too, until
+    // the page is closed; the same stick back is the page's again.
+    {
+        const auto at = std::make_shared<std::map<QString, QString>>();
+        EditSessionRegistry::setStickIdentityProbeForTesting([at](const QString &root) {
+            const auto it = at->find(root);
+            return it == at->end() ? EditSessionRegistry::ProbedIdentity{}
+                                   : EditSessionRegistry::ProbedIdentity{it->second, true};
+        });
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const fs::path mount = scratch / "swapped-626";
+        const fs::path elsewhere = scratch / "swapped-626-elsewhere";
+        fs::create_directories(mount / "PIONEER");
+        fs::create_directories(mount / "Engine Library");
+        fs::create_directories(elsewhere);
+        const QString root = seabass::gui::pathToQString(mount);
+        const QString pioneer = seabass::gui::pathToQString(mount / "PIONEER");
+        const QString engine = seabass::gui::pathToQString(mount / "Engine Library");
+        QObject browse;
+        QObject onTop;
+        const auto entry = [](QObject *page, const QString &path, const char *label) {
+            return QVariant(QVariantMap{{QStringLiteral("page"), QVariant::fromValue(page)},
+                                        {QStringLiteral("path"), path},
+                                        {QStringLiteral("label"), QString::fromUtf8(label)}});
+        };
+        const QVariantList browseOnly{entry(&browse, pioneer, "MAIN"), entry(&browse, engine, "MAIN")};
+
+        (*at)[root] = QStringLiteral("A");
+        registry.setOpenPages(browseOnly);
+        assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
+
+        // Swapped, and never seen gone. The page listed again keeps A.
+        (*at)[root] = QStringLiteral("B");
+        registry.setOpenPages(browseOnly);
+        assert(registry.anotherStickAt(pioneer) && registry.anotherStickAt(engine) && registry.anotherStickAt(root));
+        assert(registry.swappedStick().value(QStringLiteral("label")).toString() == QLatin1String("MAIN"));
+        assert(!registry.anotherStickAt(seabass::gui::pathToQString(elsewhere)));
+        // Under a page of its own, opened on B.
+        registry.setOpenPages(browseOnly + QVariantList{entry(&onTop, pioneer, "SPARE")});
+        assert(registry.anotherStickAt(pioneer));
+        assert(registry.swappedStick().value(QStringLiteral("label")).toString() == QLatin1String("MAIN"));
+
+        // A pulled, or not to be told apart: not another one.
+        at->clear();
+        assert(!registry.anotherStickAt(pioneer));
+        // A back, here and at another place.
+        (*at)[root] = QStringLiteral("A");
+        assert(!registry.anotherStickAt(pioneer));
+        at->clear();
+        (*at)[seabass::gui::pathToQString(elsewhere)] = QStringLiteral("A");
+        assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
+
+        // Back at the start page: B is a stick like any other.
+        at->clear();
+        (*at)[root] = QStringLiteral("B");
+        assert(registry.anotherStickAt(pioneer));
+        registry.setOpenPages({});
+        assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
+        registry.setOpenPages(browseOnly);
+        assert(!registry.anotherStickAt(pioneer) && "a page opened on B");
+        registry.setOpenPages({});
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        fs::remove_all(mount);
+        fs::remove_all(elsewhere);
+        std::cout << "case 39 (#626: another stick where an open page's was) OK" << std::endl;
+    }
+
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
 }

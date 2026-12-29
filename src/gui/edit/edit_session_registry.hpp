@@ -574,6 +574,20 @@ public:
     // All that is known of the stick at `stickRoot`, from the list; empty
     // for one that is not on it.
     application::StickIdentity stickIdentityAt(const QString &stickRoot) const;
+    // The sticks the pages open in the window read (#626), the pages under
+    // the one in front too: `pages` lists {page, path, label}, one for each
+    // library a page names. What stick is at a page's place is noted the
+    // first time the page is listed there, and kept while the page is open:
+    // its rows are that stick's, whatever is plugged in there later.
+    Q_INVOKABLE void setOpenPages(const QVariantList &pages);
+    // Whether an open page at this library's place was opened for another
+    // stick than the one there now. Fails open like strongStickIdentityAt():
+    // a stick without any number is a known limit.
+    Q_INVOKABLE bool anotherStickAt(const QString &anyLibraryPath) const;
+    // The first open page's stick that has another in its place now:
+    // {label, libraryId}, as they were when the page opened. Empty when
+    // there is none.
+    Q_INVOKABLE QVariantMap swappedStick() const;
     using StickIdentityProbe = std::function<ProbedIdentity(const QString &stickRoot)>;
     // Tests: stands in for the stick at a path, which in a test is a
     // folder on the developer's disk. Empty restores the real one.
@@ -844,6 +858,17 @@ private:
     QStringList m_lockedByOther;
     QPointer<MediaController> m_mediaController;
     QPointer<LibraryEditSession> m_stickRemovedSession;
+    // See setOpenPages().
+    struct PageStick
+    {
+        QPointer<QObject> page;
+        QString root;
+        QString label;
+        QString libraryId;
+        application::StickIdentity stick;
+    };
+    bool swapped(const PageStick &opened) const;
+    std::vector<PageStick> m_pageSticks;
     QTimer m_heartbeat;
     bool m_quitAfterSave = false;
     bool m_quitting = false;

@@ -123,6 +123,21 @@ int main()
         std::cout << "case 5 (weak rule) OK\n";
     }
 
+    // Two sticks by their numbers (#626): only two numbers that differ say
+    // so, never one that is missing, a label, a size or a folder.
+    {
+        assert(make("", "U1").isAnotherThan(make("", "U2")));
+        assert(make("S1", "U1").isAnotherThan(make("S2", "U2")));
+        assert(make("S1", "").isAnotherThan(make("S2", "")));
+        assert(!make("S1", "U1").isAnotherThan(make("S1", "U1", "RENAMED", 2)));
+        assert(!make("", "U1").isAnotherThan(make("", "")));
+        assert(!make("", "", "MAIN", 1).isAnotherThan(make("", "", "SPARE", 2)));
+        StickIdentity folder;
+        folder.explicitLibraryId = "folder-a";
+        assert(!folder.isAnotherThan(make("S1", "U1")) && !make("S1", "U1").isAnotherThan(folder));
+        std::cout << "case 7 (two sticks by their numbers) OK\n";
+    }
+
     // File-name sanitising keeps the common id shapes readable and never
     // produces a path component that escapes the directory.
     {

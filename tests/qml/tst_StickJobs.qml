@@ -79,6 +79,7 @@ TestCase {
             return !StickJobs.running;
         }, 30000, "every backup has ended");
         EditSessionRegistry.quitting = false;
+        controllerFixture.restoreStickIdentityProbe();
         browseFixture.restore();
     }
     AppSettingsController { id: pageSettings }
@@ -941,6 +942,62 @@ TestCase {
         dialog.accept();
         tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
         EditSessionRegistry.mediaController.closeFolder(stick);
+    }
+
+    // Another stick where the open page's was (#626), as the stick list
+    // has it: the notice comes up though nobody saw the first one go, stays
+    // when it had, and only the first stick or the start page ends it.
+    function test_o2_anotherStickInThePagesPlace() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const dialog = findChild(win, "stickGoneDialog");
+        const stick = controllerFixture.jobStick("SWAPPED");
+        const media = EditSessionRegistry.mediaController;
+        const plug = number => {
+            controllerFixture.setStickStrongIdAt(stick, number);
+            media.sticks.countsChanged();
+        };
+        controllerFixture.setStickStrongIdAt(stick, "AAAA-0001");
+        openBrowse(win, "SWAPPED", stick);
+        plug("AAAA-0001");
+        compare(dialog.opened, false, "the page's own stick");
+
+        plug("BBBB-0002");
+        tryCompare(dialog, "opened", true, 5000, "swapped without a gone in between");
+        compare(dialog.anotherStick, true);
+        verify(dialog.headline.indexOf("SWAPPED") >= 0, "names the page's stick: " + dialog.headline);
+        plug("AAAA-0001");
+        tryCompare(dialog, "opened", false, 5000, "its own stick back: the page goes on");
+        compare(stackView.depth, 2);
+
+        // Gone first, then the other one.
+        media.closeFolder(stick);
+        tryCompare(dialog, "opened", true, 5000, "gone");
+        compare(dialog.anotherStick, false);
+        controllerFixture.setStickStrongIdAt(stick, "BBBB-0002");
+        compare(media.openFolder(stick), "", "listed again");
+        tryCompare(dialog, "anotherStick", true, 5000);
+        wait(200);
+        compare(dialog.opened, true, "another stick does not close it");
+        plug("AAAA-0001");
+        tryCompare(dialog, "opened", false, 5000);
+
+        // Under a page that reads no stick.
+        stackView.push(plainPage, {}, StackView.Immediate);
+        tryVerify(() => stackView.depth === 3 && !stackView.busy, 5000);
+        plug("BBBB-0002");
+        tryCompare(dialog, "opened", true, 5000, "the page under it goes too");
+        dialog.accept();
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
+        plug("BBBB-0002");
+        wait(200);
+        compare(dialog.opened, false, "nothing left that read the first one");
+        openBrowse(win, "SWAPPED", stick);
+        plug("BBBB-0002");
+        wait(200);
+        compare(dialog.opened, false, "opened from the list, it is the page's own");
+        media.closeFolder(stick);
+        controllerFixture.restoreStickIdentityProbe();
     }
 
     // A music folder on the stick (#458), also one

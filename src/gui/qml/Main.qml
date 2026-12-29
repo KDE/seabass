@@ -853,6 +853,24 @@ ApplicationWindow {
                             page.folderPath, ...(page.droppedPaths ?? [])];
         return candidates.filter(path => typeof path === "string" && path.length > 0);
     }
+    // Tells the registry which sticks the open pages read, every page in the
+    // stack: going back shows the rows of the one underneath (#626).
+    function noteOpenPages() {
+        const pages = [];
+        for (let i = 0; i < stackView.depth; ++i) {
+            const page = stackView.get(i, StackView.DontLoad);
+            if (!page) {
+                continue;
+            }
+            for (const path of [page.rekordboxPath, page.enginePath, page.pioneerRoot, page.targetRekordboxPath,
+                                page.targetEnginePath, page.sourceRekordboxPath, page.sourceEnginePath]) {
+                if (typeof path === "string" && path.length > 0) {
+                    pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path)});
+                }
+            }
+        }
+        EditSessionRegistry.setOpenPages(pages);
+    }
     // Why the pages open in the window have to go: a restore is replacing
     // a stick one of them reads (#342), any page in the stack, not only
     // the one in front, since going back would show it again. Empty when
@@ -913,11 +931,20 @@ ApplicationWindow {
             stickGoneDialog.close();
             stickGoneDialog.restoreSentence = "";
         }
-        if (path.length === 0 || mediaCtrl.pathIsPresent(path)) {
+        // Something is there, but not the stick a page was opened for: the
+        // notice stays, or comes up if nobody saw the first one go (#626).
+        const swapped = EditSessionRegistry.swappedStick();
+        const anotherStick = swapped.libraryId !== undefined;
+        if (!anotherStick && (path.length === 0 || mediaCtrl.pathIsPresent(path))) {
             // Also the way out: plugging the stick back in closes this
             // by itself, rather than leaving a stale warning to dismiss.
             stickGoneDialog.close();
             return;
+        }
+        stickGoneDialog.anotherStick = anotherStick;
+        if (anotherStick) {
+            window.stickGoneLabel = swapped.label;
+            window.stickGoneLibraryId = swapped.libraryId;
         }
         if (!stickGoneDialog.opened) {
             // Asked now, per stick: the registry latched it at the pull.
@@ -929,12 +956,13 @@ ApplicationWindow {
     Connections {
         target: mediaCtrl.sticks
         function onCountsChanged() {
+            window.noteOpenPages();
             // The label has to be read while the stick is still listed,
             // so it is captured on every change rather than looked up
-            // after the row has gone.
+            // after the row has gone. Not another stick's.
             var path = window.currentPageStickPath();
             var label = mediaCtrl.stickLabelForPath(path);
-            if (label.length > 0) {
+            if (label.length > 0 && !EditSessionRegistry.anotherStickAt(path)) {
                 window.stickGoneLabel = label;
                 window.stickGoneLibraryId = EditSessionRegistry.libraryIdForPath(path);
             }
@@ -942,7 +970,7 @@ ApplicationWindow {
             const page = stackView.currentItem;
             const stickPath = window.currentPageStickPath();
             if (page && stickPath.length > 0) {
-                if (mediaCtrl.pathIsPresent(stickPath)) {
+                if (mediaCtrl.pathIsPresent(stickPath) && !EditSessionRegistry.anotherStickAt(stickPath)) {
                     if (typeof page.stickReturned === "function") {
                         page.stickReturned();
                     }
@@ -966,7 +994,9 @@ ApplicationWindow {
     onRestoreTargetsChanged: window.checkCurrentPageStick()
     Connections {
         target: stackView
+        function onDepthChanged() { window.noteOpenPages(); }
         function onCurrentItemChanged() {
+            window.noteOpenPages();
             var path = window.currentPageStickPath();
             var label = mediaCtrl.stickLabelForPath(path);
             if (label.length > 0) {
