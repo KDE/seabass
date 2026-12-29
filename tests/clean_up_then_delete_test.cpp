@@ -39,6 +39,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/track_path_hook.hpp"
 #include "application/use_cases/scan_library.hpp"
+#include "domain/local_restore.hpp"
 #include "fixture_copy.hpp"
 #include "gui/cleanup_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -1585,6 +1586,80 @@ void everyMissingFileAskedWide(const fs::path &scratch)
     std::cout << "every missing file is asked whether it looks like many OK\n";
 }
 
+// #438 S4: of three copies, two have no file. The cues the copy that plays
+// lacks are on the second of them, not on the one that would be kept, and
+// in Engine only: rekordbox's entries of the two are alike. The held
+// sentence names that copy and that library, not the kept one's entry.
+void cuesOnTheOtherMissingCopy(const fs::path &scratch)
+{
+    const fs::path root = fs::canonical(scratch) / "cues-other-missing";
+    fs::create_directories(root / "ok");
+    const seabass::domain::CuePoint hot1{seabass::domain::CuePoint::Kind::Hot, 1, 30000.0, "", "drop"};
+    const auto row = [](const std::string &format, const std::string &id, std::vector<seabass::domain::CuePoint> cues) {
+        seabass::domain::CatalogRowRef r;
+        r.format = format;
+        r.sourceId = id;
+        r.cues = std::move(cues);
+        return r;
+    };
+    const auto copy = [](const fs::path &file, const std::string &id, int bitrate,
+                         std::vector<seabass::domain::CatalogRowRef> rows) {
+        seabass::domain::Track t;
+        t.sourceId = id;
+        t.format = "rekordbox";
+        t.filePath = pathToUtf8(file);
+        t.filename = pathToUtf8(file.filename());
+        t.durationSeconds = 200.0;
+        t.bitrate = bitrate;
+        t.fileSizeBytes = 8'000'000;
+        t.catalogRows = std::move(rows);
+        for (const auto &r : t.catalogRows) {
+            t.cues = seabass::domain::LocalRestorePlanner::mergeCues(t.cues, r.cues);
+        }
+        return t;
+    };
+    std::vector<seabass::domain::Track> library;
+    for (int i = 0; i < 6; ++i) {
+        const fs::path file = root / "ok" / ("f" + std::to_string(i) + ".mp3");
+        plant(file, 1000);
+        library.push_back(copy(file, "f" + std::to_string(i), 128, {}));
+    }
+    plant(root / "ok" / "plays.mp3", 1000);
+    seabass::domain::DuplicateGroup group;
+    group.tracks = {copy(root / "ok" / "kept.mp3", "kept", 320, {row("rekordbox", "1", {}), row("engine", "11", {})}),
+                    copy(root / "ok" / "other.mp3", "other", 256,
+                         {row("rekordbox", "2", {hot1}), row("engine", "12", {hot1})}),
+                    copy(root / "ok" / "plays.mp3", "plays", 128,
+                         {row("rekordbox", "3", {hot1}), row("engine", "13", {})})};
+    for (const auto &track : group.tracks) {
+        library.push_back(track);
+    }
+    MissingFilesWide wide(library);
+    const PlannedAroundMissing around = planAroundMissingFiles(group, wide, true);
+    if (around.answer != AroundMissing::CuesOnMissingCopy || around.namedFile != group.tracks[1].filePath
+        || around.library != "engine") {
+        fail("the cues on the other missing copy, in Engine only: answer " + std::to_string(static_cast<int>(around.answer))
+             + ", named " + around.namedFile + ", library " + around.library);
+    }
+    const QString said =
+        aroundMissingHeldText(around.answer, QStringLiteral("kept.mp3"), QStringLiteral("other.mp3"), around.library);
+    if (!said.contains(QStringLiteral("kept, kept.mp3, is not on the stick. Nor is other.mp3, and its entry in Engine "
+                                      "DJ has cues the copy that plays lacks."))) {
+        fail("the held sentence names the copy with the cues and its library: " + said.toStdString());
+    }
+    // The kept copy's own entry, and one only the folded cues tell.
+    const QString own = aroundMissingHeldText(AroundMissing::CuesOnMissingCopy, QStringLiteral("kept.mp3"), {}, "rekordbox");
+    if (!own.contains(QStringLiteral("kept, kept.mp3, is not on the stick, and its entry in DeviceLibrary has cues"))) {
+        fail("the kept copy's own entry, by its library: " + own.toStdString());
+    }
+    const QString folded =
+        aroundMissingHeldText(AroundMissing::CuesOnMissingCopy, QStringLiteral("kept.mp3"), QStringLiteral("kept.mp3"), {});
+    if (!folded.contains(QStringLiteral("is not on the stick, and its entry has cues"))) {
+        fail("no library where none alone tells it: " + folded.toStdString());
+    }
+    std::cout << "the cues on another missing copy are named by copy and library OK\n";
+}
+
 // #438 S3, from the rekordbox and the Engine page: a song and a second copy
 // of it, each with rows in all three libraries. Scanned with both files
 // there, the copy Clean Up would keep is seen; its file is then taken away.
@@ -2021,6 +2096,7 @@ int main(int argc, char **argv)
     missingKeptFileKeepsTheOther(scratch, true);
     missingFileBackBeforeSave(scratch);
     everyMissingFileAskedWide(scratch);
+    cuesOnTheOtherMissingCopy(scratch);
     missingKeptFileOnPage(scratch, "rekordbox");
     missingKeptFileOnPage(scratch, "engine");
     missingKeptFileHeld(scratch, "most of the library gone");

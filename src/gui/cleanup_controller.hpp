@@ -339,6 +339,7 @@ struct CleanupTaskResult
         domain::Track survivor;
         AroundMissing why = AroundMissing::NoCopyToKeep;
         std::string namedFile;
+        std::string library;
     };
     std::vector<MissingHeld> missingHeld;
     std::vector<domain::Track> unreadableKeptHeld;

@@ -284,6 +284,14 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group, 
         if (missing(i) && LocalRestorePlanner::mergeCues(result.survivor.cues, withoutJunkCues(doomed.cues)).size()
                               > result.survivor.cues.size()) {
             result.cuesOnMissingCopy = true;
+            if (result.cuesOnMissingCopyFile.empty()) {
+                result.cuesOnMissingCopyFile = doomed.filePath;
+                // Unfolded, the copy's row is in one library; folded, these
+                // are the cues of every library together.
+                if (result.survivor.catalogRows.empty()) {
+                    result.cuesOnMissingCopyLibrary = doomed.format;
+                }
+            }
         }
         if (!shift) {
             // Unsure means not merged. Whether that loses anything is
@@ -487,12 +495,22 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group, 
     // was not lined up has and the kept copy's row of that library lacks
     // (#438 M1, #620): asked per library, as the save writes them.
     for (size_t k = 0; k < result.toRemove.size(); ++k) {
-        if (!unalignedCopyLosesCues(result, k)) {
+        const std::optional<std::string> library = libraryLosingCuesOf(result, k);
+        if (!library) {
             continue;
         }
-        const bool fileMissing = std::find(result.missingFiles.begin(), result.missingFiles.end(),
-                                           result.toRemove[k].filePath) != result.missingFiles.end();
+        const std::string &file = result.toRemove[k].filePath;
+        const bool fileMissing =
+            std::find(result.missingFiles.begin(), result.missingFiles.end(), file) != result.missingFiles.end();
         (fileMissing ? result.cuesOnMissingCopy : result.hasCuesOnUnalignedCopy) = true;
+        // Named by library where the unions above named the copy only, or
+        // nothing yet.
+        if (fileMissing
+            && (result.cuesOnMissingCopyFile.empty()
+                || (result.cuesOnMissingCopyFile == file && result.cuesOnMissingCopyLibrary.empty()))) {
+            result.cuesOnMissingCopyFile = file;
+            result.cuesOnMissingCopyLibrary = *library;
+        }
     }
 
     return result;
@@ -500,8 +518,13 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group, 
 
 bool unalignedCopyLosesCues(const DuplicateCleanupPlan &plan, std::size_t removed)
 {
+    return libraryLosingCuesOf(plan, removed).has_value();
+}
+
+std::optional<std::string> libraryLosingCuesOf(const DuplicateCleanupPlan &plan, std::size_t removed)
+{
     if (removed >= plan.toRemove.size() || removed >= plan.removedShiftMs.size() || plan.removedShiftMs[removed]) {
-        return false;
+        return std::nullopt;
     }
     // Lined up at no shift, which is only a guess: what each library's write
     // would then take from this copy is what it loses by not being lined up.
@@ -513,14 +536,17 @@ bool unalignedCopyLosesCues(const DuplicateCleanupPlan &plan, std::size_t remove
         row.cues = withoutJunkCues(row.cues);
     }
     if (plan.survivor.catalogRows.empty()) {
-        return LocalRestorePlanner::mergeCues(plan.survivor.cues, copy.cues).size() > plan.survivor.cues.size();
+        if (LocalRestorePlanner::mergeCues(plan.survivor.cues, copy.cues).size() > plan.survivor.cues.size()) {
+            return plan.toRemove[removed].format;
+        }
+        return std::nullopt;
     }
     for (const std::string &format : catalogsWrittenBy(linedUp)) {
         if (mergedCuesFor(linedUp, format).size() > mergedCuesFor(plan, format).size()) {
-            return true;
+            return format;
         }
     }
-    return false;
+    return std::nullopt;
 }
 
 std::string rowIdIn(const Track &track, const std::string &format)

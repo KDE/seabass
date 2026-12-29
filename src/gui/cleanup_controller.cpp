@@ -1147,7 +1147,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                     qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title)
                                       << ": the copy it would keep has no file, and the group is not planned around it"
                                       << static_cast<int>(around.answer);
-                    result.missingHeld.push_back({plan.survivor, around.answer, around.namedFile});
+                    result.missingHeld.push_back({plan.survivor, around.answer, around.namedFile, around.library});
                     continue;
                 }
                 plan = std::move(around.plan);
@@ -1163,7 +1163,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                 continue;
             }
             if (kept == KeptCopyFile::Missing) {
-                result.missingHeld.push_back({plan.survivor, AroundMissing::NoCopyToKeep, {}});
+                result.missingHeld.push_back({plan.survivor, AroundMissing::NoCopyToKeep, {}, {}});
                 continue;
             }
             if (kept != KeptCopyFile::Fine) {
@@ -1356,7 +1356,8 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
             if (around.answer != AroundMissing::Planned) {
                 result.errorMessage = QStringLiteral("Both were left as they are")
                     + aroundMissingHeldText(around.answer, shownOnStick(path, plan.survivor.filePath),
-                                            around.namedFile.empty() ? QString() : shownOnStick(path, around.namedFile));
+                                            around.namedFile.empty() ? QString() : shownOnStick(path, around.namedFile),
+                                            around.library);
                 return result;
             }
             plan = std::move(around.plan);
@@ -1532,7 +1533,8 @@ QString missingHeldText(const std::vector<CleanupTaskResult::MissingHeld> &held,
             said << groupsNotOfferedText(these)
                     + aroundMissingHeldText(why, shownOnStick(catalogPath, first->survivor.filePath),
                                             first->namedFile.empty() ? QString()
-                                                                     : shownOnStick(catalogPath, first->namedFile));
+                                                                     : shownOnStick(catalogPath, first->namedFile),
+                                            first->library);
         }
     }
     return said.join(QLatin1Char(' '));

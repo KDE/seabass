@@ -557,13 +557,16 @@ PlannedAroundMissing planAroundMissingFiles(const domain::DuplicateGroup &group,
         result.answer = AroundMissing::LibraryUnread;
     } else if (result.plan.cuesOnMissingCopy) {
         result.answer = AroundMissing::CuesOnMissingCopy;
+        result.namedFile = result.plan.cuesOnMissingCopyFile;
+        result.library = result.plan.cuesOnMissingCopyLibrary;
     } else {
         result.answer = AroundMissing::Planned;
     }
     return result;
 }
 
-QString aroundMissingHeldText(AroundMissing answer, const QString &preferredFile, const QString &namedFile)
+QString aroundMissingHeldText(AroundMissing answer, const QString &preferredFile, const QString &namedFile,
+                              const std::string &library)
 {
     const QString gone =
         QStringLiteral(": the file of the copy that would be kept, %1, is not on the stick").arg(preferredFile);
@@ -585,10 +588,15 @@ QString aroundMissingHeldText(AroundMissing answer, const QString &preferredFile
                                      "how an accent is stored is, and it may be that file.")
                           .arg(namedFile))
             + QStringLiteral(" Check the file names, then scan again.");
-    case AroundMissing::CuesOnMissingCopy:
-        return gone + QStringLiteral(", and its entry has cues the copy that plays lacks. Without the file they cannot "
-                                     "be lined up with it. Put the file back, or remove those cues from that entry, "
-                                     "then scan again.");
+    case AroundMissing::CuesOnMissingCopy: {
+        const QString entry = library.empty() ? QStringLiteral("its entry")
+                                              : QStringLiteral("its entry in %1").arg(formatLabel(library));
+        return gone
+            + (same ? QStringLiteral(", and %1 has cues the copy that plays lacks.").arg(entry)
+                    : QStringLiteral(". Nor is %1, and %2 has cues the copy that plays lacks.").arg(namedFile, entry))
+            + QStringLiteral(" Without the file they cannot be lined up with it. Put the file back, or remove those "
+                             "cues from that entry, then scan again.");
+    }
     case AroundMissing::LooksWide:
         return gone
             + (same ? QStringLiteral(", and neither are the other files of its folder, or at least half of the library.")

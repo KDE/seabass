@@ -1255,6 +1255,8 @@ int main()
         auto gap = DuplicateCleanupPlanner::plan(unmeasured(engineGap), {0});
         assert(gap.survivor.sourceId == "plays" && !gap.wouldStrandAFormat);
         assert(gap.cuesOnMissingCopy);
+        // Named, copy and library, for what the page says (#438 S4).
+        assert(gap.cuesOnMissingCopyFile == "/stick/Contents/gone.mp3" && gap.cuesOnMissingCopyLibrary == "engine");
         DuplicateGroup noGap = engineGap;
         noGap.tracks[1].catalogRows[1].cues = {hot1};
         assert(!DuplicateCleanupPlanner::plan(unmeasured(noGap), {0}).cuesOnMissingCopy);
@@ -1264,7 +1266,8 @@ int main()
         DuplicateGroup plusGap{{copyOf("gone", "/stick/Contents/gone.mp3", 320, {rowOf("rekordbox", "1", {hot2})}),
                                 copyOf("plays", "/stick/Contents/plays.mp3", 128,
                                        {rowOf("rekordbox", "2", {hot2}), rowOf("onelibrary", "22", {})})}};
-        assert(DuplicateCleanupPlanner::plan(unmeasured(plusGap), {0}).cuesOnMissingCopy);
+        const auto plusGapPlan = DuplicateCleanupPlanner::plan(unmeasured(plusGap), {0});
+        assert(plusGapPlan.cuesOnMissingCopy && plusGapPlan.cuesOnMissingCopyLibrary == "onelibrary");
         DuplicateGroup plusNoGap = plusGap;
         plusNoGap.tracks[1].catalogRows[1].cues = {hot2};
         assert(!DuplicateCleanupPlanner::plan(unmeasured(plusNoGap), {0}).cuesOnMissingCopy);

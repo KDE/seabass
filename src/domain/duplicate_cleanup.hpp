@@ -256,6 +256,13 @@ struct DuplicateCleanupPlan
     // 0:00 cues aside). Without its file it cannot be lined up by sound, so
     // those cues would be merged at a guess or lost: callers hold the group.
     bool cuesOnMissingCopy = false;
+    // Which copy that is, the first found, and the library whose kept entry
+    // lacks those cues ("rekordbox", "engine", "onelibrary"), so that what
+    // the page says names them: with two files missing the cues can be on
+    // either, and the gap in one library only (#438 S4). The library is
+    // empty where only the folded cues of every library together tell it.
+    std::string cuesOnMissingCopyFile;
+    std::string cuesOnMissingCopyLibrary;
 };
 
 // Decides survivor/removal/cue-merge for one DuplicateGroup. Only
@@ -380,6 +387,10 @@ bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed,
 // cues where it has no row there (givesOneLibrary()); the folded cues where
 // nothing was folded. False for a copy that was lined up.
 bool unalignedCopyLosesCues(const DuplicateCleanupPlan &plan, std::size_t removed);
+// The same, saying where: the first library, in catalogsWrittenBy()'s
+// order, whose write would take cues from that copy; the copy's own format
+// where nothing was folded. Nothing where none would.
+std::optional<std::string> libraryLosingCuesOf(const DuplicateCleanupPlan &plan, std::size_t removed);
 
 // Whether the kept copy's export.pdb and OneLibrary rows are one cue source
 // (Track::pioneerRowsShareAnalysisFile), so that mergedCuesFor() gives
