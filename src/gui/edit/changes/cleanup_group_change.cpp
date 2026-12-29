@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <QStringList>
@@ -22,6 +23,7 @@
 #include "application/ports/library_cleanup_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/moved_tag_links.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
@@ -520,6 +522,16 @@ std::vector<BackupTarget> CleanupGroupChange::filesToBackup(SaveContext &ctx) co
         }
         declare(format, targets_.survivorSourceId, QString::fromStdString(path));
     }
+    // The My Tags players find by export.pdb's ids (#625).
+    if (const auto rows = domain::writeTargetsFor(m_plan, "rekordbox");
+        !rows.doomedSourceIds.empty() && !rows.survivorSourceId.empty()) {
+        const std::string root = m_format == QLatin1String("rekordbox")
+            ? m_path.toStdString()
+            : infrastructure::catalogPathFor("rekordbox", m_path.toStdString());
+        if (const auto tags = root.empty() ? std::nullopt : tagFileToBackup(ctx, root, rows.doomedSourceIds)) {
+            targets.push_back({*tags, "duplicate-file-cleanup"});
+        }
+    }
     // Where the survivor's cues were first (#192), when a catalog's row of
     // it gets the merged cues: one record for the file, whichever catalog.
     for (const auto &format : domain::catalogsWrittenBy(m_plan)) {
@@ -860,6 +872,17 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     for (const auto &f :
          filesWrittenFor(scopeFor(plan, primaryFormat), {primaryFormat, survivorId}, m_path, ctx)) {
         ctx.backupOnce(f, "duplicate-file-cleanup");
+    }
+    for (const auto &[catalogFormat, catalogPath] : catalogsToWrite) {
+        if (catalogFormat != "rekordbox") {
+            continue;
+        }
+        const auto rows = domain::writeTargetsFor(plan, catalogFormat);
+        std::vector<std::pair<std::string, std::string>> removedToKept;
+        for (const std::string &doomedId : rows.doomedSourceIds) {
+            removedToKept.emplace_back(doomedId, rows.survivorSourceId);
+        }
+        moveTagLinksAtTheEnd(ctx, catalogPath.toStdString(), removedToKept, "duplicate-file-cleanup");
     }
 
     // sourceId -> filePath among this group's own tracks -- only

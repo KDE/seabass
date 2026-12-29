@@ -66,6 +66,16 @@ constexpr uint32_t PlaylistEntriesTableType = 8;
 constexpr uint32_t PlaylistTreeTableType = 7;
 constexpr size_t PageHeaderSize = 40;
 
+// exportExt.pdb's table saying which track has which My Tag. A row is four
+// u4: 0, the track's id in export.pdb, the tag's id, 3.
+constexpr uint32_t TagTracksTableType = 4;
+constexpr size_t TagTrackRowSize = 16;
+constexpr size_t TagTrackTrackIdOffset = 4;
+constexpr size_t TagTrackTagIdOffset = 8;
+// The low three bits of an index entry whose page had rows taken out by the
+// last edit (tests/fixtures/mytags, export1 to export2).
+constexpr uint32_t IndexEntryRowsDeleted = 3;
+
 // An index page (page_flags 0x40, a table's first page), past its 32-byte
 // page header: how many entries it can hold, the next slot, the entry
 // count, the first freed slot (0x1fff: none), then the entries, unused
@@ -2587,6 +2597,151 @@ size_t PdbRowWriter::reassignPlaylistMemberships(uint32_t oldTrackId, uint32_t n
         ++affected;
     }
     return affected;
+}
+
+namespace
+{
+
+struct TagLink
+{
+    uint32_t page = 0;
+    size_t presentFlagsOffset = 0;
+    uint16_t bit = 0;
+    size_t row = 0;
+    uint32_t trackId = 0;
+    uint32_t tagId = 0;
+    bool present = true;
+};
+
+// Every present row of the table of tagged tracks, from the bytes: the parser
+// asks nothing of a page it is led to, and a write in the wrong place is
+// worse than none. Throws TagLinksUnknown for whatever differs from the
+// exports seen.
+std::vector<TagLink> tagLinksOf(const std::string &buffer)
+{
+    const auto unknown = [](const std::string &what) { return TagLinksUnknown("the table of tagged tracks: " + what); };
+    const size_t lenPage = readU32LE(buffer, HeaderLenPageOffset);
+    const uint32_t numTables = readU32LE(buffer, HeaderNumTablesOffset);
+    if (TablesOffset + TableEntrySize * static_cast<size_t>(numTables) > lenPage) {
+        throw unknown("more tables than the first page holds");
+    }
+    std::optional<size_t> table;
+    for (uint32_t t = 0; t < numTables; ++t) {
+        const size_t entry = TablesOffset + TableEntrySize * t;
+        if (readU32LE(buffer, entry) == TagTracksTableType) {
+            if (table) {
+                throw unknown("listed twice");
+            }
+            table = entry;
+        }
+    }
+    if (!table) {
+        throw unknown("not in the file");
+    }
+    const uint32_t last = readU32LE(buffer, *table + 12);
+    const size_t pages = buffer.size() / lenPage;
+    std::vector<TagLink> links;
+    std::set<uint32_t> passed;
+    std::set<size_t> rowsSeen;
+    for (uint32_t page = readU32LE(buffer, *table + 8);;) {
+        const std::string at = "page " + std::to_string(page);
+        if (page == 0 || page >= pages) {
+            throw unknown(at + " is not in the file");
+        }
+        if (!passed.insert(page).second) {
+            throw unknown(at + " comes twice");
+        }
+        const size_t base = lenPage * page;
+        if (readU32LE(buffer, base + 4) != page || readU32LE(buffer, base + 8) != TagTracksTableType) {
+            throw unknown(at + " is a page of something else");
+        }
+        const uint32_t counts = readU32LE(buffer, base + 24);
+        if ((counts >> 24 & 0x40) != 0) {
+            // Only a table's first page holds no rows.
+            if (passed.size() > 1) {
+                throw unknown(at + " holds no rows");
+            }
+        } else {
+            const uint32_t places = counts & 0x1FFFu;
+            const size_t rowIndexSize = 2 * static_cast<size_t>(places) + 4 * ((static_cast<size_t>(places) + 15) / 16);
+            const size_t rowsEnd = PageHeaderSize + readU16LE(buffer, base + 30);
+            if (rowsEnd + rowIndexSize > lenPage) {
+                throw unknown(at + " says it has more rows than fit on it");
+            }
+            uint32_t present = 0;
+            for (uint32_t place = 0; place < places; ++place) {
+                const size_t groupEnd = base + lenPage - static_cast<size_t>(place / 16) * RowGroupSizeBytes;
+                const auto bit = static_cast<uint16_t>(place % 16);
+                if ((readU16LE(buffer, groupEnd - 4) >> bit & 1) == 0) {
+                    continue;
+                }
+                ++present;
+                const size_t inPage = PageHeaderSize + readU16LE(buffer, groupEnd - 6 - 2 * static_cast<size_t>(bit));
+                const size_t row = base + inPage;
+                if (inPage + TagTrackRowSize > rowsEnd || !rowsSeen.insert(row).second || readU32LE(buffer, row) != 0
+                    || readU32LE(buffer, row + 12) != 3) {
+                    throw unknown("row " + std::to_string(place) + " of " + at + " does not read");
+                }
+                links.push_back({page, groupEnd - 4, bit, row, readU32LE(buffer, row + TagTrackTrackIdOffset),
+                                 readU32LE(buffer, row + TagTrackTagIdOffset)});
+            }
+            if (present != (counts >> 13 & 0x7FFu)) {
+                throw unknown(at + " counts other rows than it has");
+            }
+        }
+        if (page == last) {
+            return links;
+        }
+        page = readU32LE(buffer, base + 12);
+    }
+}
+
+}  // namespace
+
+std::set<uint32_t> PdbRowWriter::taggedTracks() const
+{
+    std::set<uint32_t> tracks;
+    if (m_format == Format::ExportExt) {
+        for (const TagLink &link : tagLinksOf(m_buffer)) {
+            tracks.insert(link.trackId);
+        }
+    }
+    return tracks;
+}
+
+size_t PdbRowWriter::moveTagLinks(const std::vector<std::pair<uint32_t, uint32_t>> &moves)
+{
+    if (m_format != Format::ExportExt) {
+        return 0;
+    }
+    std::vector<TagLink> links = tagLinksOf(m_buffer);
+    size_t changed = 0;
+    for (const auto &[from, to] : moves) {
+        if (from == to) {
+            continue;
+        }
+        std::set<uint32_t> has;
+        for (const TagLink &link : links) {
+            if (link.present && link.trackId == to) {
+                has.insert(link.tagId);
+            }
+        }
+        for (TagLink &link : links) {
+            if (!link.present || link.trackId != from) {
+                continue;
+            }
+            if (has.insert(link.tagId).second) {
+                writeU32LE(m_buffer, link.row + TagTrackTrackIdOffset, to);
+                m_editedPageIndices.insert(link.page);
+                link.trackId = to;
+            } else {
+                deleteRowAt(link.page, link.presentFlagsOffset, link.bit);
+                link.present = false;
+            }
+            ++changed;
+        }
+    }
+    return changed;
 }
 
 PdbRowWriter::RowAt PdbRowWriter::rowAt(uint32_t pageIndex, size_t presentFlagsOffset, uint16_t bit) const
@@ -5169,7 +5324,7 @@ void PdbRowWriter::rewriteTreeLevel(uint32_t parentId, const std::vector<TreeRow
     writeRows(placement, rows);
 }
 
-void PdbRowWriter::listDeletionInTableIndex(uint32_t pageIndex)
+void PdbRowWriter::listDeletionInTableIndex(uint32_t pageIndex, uint16_t &tagPagesListed)
 {
     // rekordbox lists a playlist or playlist-tree page it deleted rows
     // from on the table's index page (its first): the entry is the page
@@ -5179,10 +5334,15 @@ void PdbRowWriter::listDeletionInTableIndex(uint32_t pageIndex)
     // entries are all in use with no free list (first_empty 0x1fff);
     // an index with freed slots is left as it is, as rekordbox itself
     // leaves some pages with deletions unlisted.
+    //
+    // For exportExt.pdb's tagged tracks it was seen to write the entry's low
+    // bits, and the entries this edit made: how many, and the first.
     const size_t lenPage = readU32LE(m_buffer, HeaderLenPageOffset);
     const size_t pageBase = lenPage * pageIndex;
     const uint32_t tableType = readU32LE(m_buffer, pageBase + 8);
-    if (m_format != Format::Export || (tableType != PlaylistEntriesTableType && tableType != PlaylistTreeTableType)) {
+    const bool tagTracks = m_format == Format::ExportExt && tableType == TagTracksTableType;
+    if (!tagTracks
+        && (m_format != Format::Export || (tableType != PlaylistEntriesTableType && tableType != PlaylistTreeTableType))) {
         return;
     }
     const uint32_t numTables = readU32LE(m_buffer, HeaderNumTablesOffset);
@@ -5213,7 +5373,13 @@ void PdbRowWriter::listDeletionInTableIndex(uint32_t pageIndex)
         if (readU32LE(m_buffer, entries + 4u * nextOffset) != IndexEmptySlot) {
             return;
         }
-        writeU32LE(m_buffer, entries + 4u * nextOffset, pageIndex << 3);
+        writeU32LE(m_buffer, entries + 4u * nextOffset, pageIndex << 3 | (tagTracks ? IndexEntryRowsDeleted : 0u));
+        if (tagTracks) {
+            if (tagPagesListed == 0) {
+                writeU16LE(m_buffer, base + 34, nextOffset);
+            }
+            writeU16LE(m_buffer, base + 32, ++tagPagesListed);
+        }
         writeU16LE(m_buffer, base + IndexNextOffsetOffset, static_cast<uint16_t>(nextOffset + 1));
         writeU16LE(m_buffer, base + IndexNumEntriesOffset, static_cast<uint16_t>(numEntries + 1));
         m_editedPageIndices.insert(indexPage);
@@ -5248,9 +5414,10 @@ void PdbRowWriter::closeEdit()
         writeU16LE(m_buffer, base + 32, static_cast<uint16_t>(rows.size()));
         writeU16LE(m_buffer, base + 34, static_cast<uint16_t>(*rows.begin()));
     }
+    uint16_t tagPagesListed = 0;
     for (const auto &[pageIndex, rows] : m_deletedRowsByPage) {
         if (!rows.empty()) {
-            listDeletionInTableIndex(pageIndex);
+            listDeletionInTableIndex(pageIndex, tagPagesListed);
         }
     }
     for (uint32_t pageIndex : m_editedPageIndices) {

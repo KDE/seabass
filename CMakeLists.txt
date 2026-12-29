@@ -1744,6 +1744,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/add_cue_change.hpp
         src/gui/edit/changes/add_cue_change.cpp
         src/gui/edit/changes/cleanup_group_change.hpp
+        src/gui/edit/changes/moved_tag_links.hpp
+        src/gui/edit/changes/moved_tag_links.cpp
         src/gui/edit/changes/cleanup_group_change.cpp
         src/gui/edit/changes/copy_cues_change.hpp
         src/gui/edit/changes/copy_cues_change.cpp
@@ -7430,6 +7432,24 @@ endif()
     foreach(_case cues enginepage fields tempo engine strangekey spelling badrow listed undo unlisted)
         add_test(NAME cleanup_onelibrary_kept_row_${_case} COMMAND cleanup_onelibrary_kept_row_test ${_case})
         set_tests_properties(cleanup_onelibrary_kept_row_${_case} PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
+
+    # Bug #625: Clean Up moves a removed copy's My Tags in exportExt.pdb too.
+    add_executable(moved_tag_links_test tests/moved_tag_links_test.cpp)
+    target_include_directories(moved_tag_links_test PRIVATE src tests)
+    target_compile_definitions(moved_tag_links_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(moved_tag_links_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml ZLIB::ZLIB SQLite::SQLite3)
+    if(TARGET seabass_taglib)
+        target_link_libraries(moved_tag_links_test PRIVATE seabass_taglib)
+    endif()
+    if(NOT WIN32)
+        target_link_libraries(moved_tag_links_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    foreach(_case bytes chain strict only both two untagged damaged undo cancelled failed)
+        add_test(NAME moved_tag_links_${_case} COMMAND moved_tag_links_test ${_case})
+        set_tests_properties(moved_tag_links_${_case} PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
 

@@ -1,0 +1,430 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Bug #625: a row taken out of export.pdb with another one kept in its place
+// gives that one its My Tags in exportExt.pdb too, where players that do not
+// read OneLibrary find them. On scratch copies of tests/fixtures/mytags; the
+// audio files are made up, and none has an analysis file.
+//
+// Cases (argv[1]):
+//   bytes     a row taken out is byte for byte what rekordbox wrote for it
+//   chain     a track is given a tag and passes it on; one file, one write
+//   strict    a table of tagged tracks of another form is refused, nothing
+//             changed
+//   only      Clean Up, a tag only on the removed copy
+//   both      Clean Up, the same tag on both copies
+//   two       Clean Up, two removed copies with one tag in common
+//   untagged  Clean Up, the removed copy has no tag: the file is not written
+//   damaged   Clean Up with a file it cannot trust: byte for byte as it was,
+//             the copy is removed all the same and the save says so
+//   undo      Undo Last Save brings exportExt.pdb back byte for byte
+//   cancelled a cancel after the first of two groups: its tag has moved
+//   failed    a later change fails: the file is as before the save
+
+#include <QCoreApplication>
+#include <QString>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
+#include "domain/duplicate_cleanup.hpp"
+#include "domain/track.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "mytag_fixture.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+using infrastructure::rekordbox::PdbRowWriter;
+using infrastructure::rekordbox::TagLinksUnknown;
+using seabass::testing::ExportExtFile;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+// tests/fixtures/mytags/README.md
+constexpr std::uint32_t kEight = 2382471205;
+constexpr std::uint32_t kFifteen = 2226801761;
+constexpr std::uint32_t kNine = 1374247041;
+
+using Ids = std::set<std::uint32_t>;
+using ByTrack = std::map<std::string, Ids>;
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    std::cout << (ok ? "ok: " : "FAIL: ") << what << "\n";
+    failures += ok ? 0 : 1;
+}
+
+struct Stick
+{
+    fs::path root;
+    fs::path pioneer() const { return root / "PIONEER"; }
+    fs::path ext() const { return pioneer() / "rekordbox" / "exportExt.pdb"; }
+};
+
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::vector<domain::Track> deviceRows(const Stick &stick)
+{
+    infrastructure::rekordbox::KaitaiRekordboxReader reader(pathToUtf8(stick.pioneer()));
+    auto rows = reader.readTracks();
+    reader.fillCues(rows);
+    return rows;
+}
+
+std::vector<domain::Track> plusRows(const Stick &stick)
+{
+    infrastructure::onelibrary::OneLibraryReader reader(pathToUtf8(stick.pioneer()), infrastructure::ReadFor::Writing);
+    auto rows = reader.readTracks();
+    reader.fillCues(rows);
+    return rows;
+}
+
+Stick freshStick(const std::string &name, int number = 1)
+{
+    const Stick stick{testing::scratchRoot() / ("seabass_moved_tag_links_" + name)};
+    std::error_code ec;
+    fs::remove_all(stick.root, ec);
+    fs::create_directories(stick.root);
+    fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "mytags" / ("export" + std::to_string(number)) / "PIONEER",
+             stick.pioneer(), fs::copy_options::recursive);
+    for (const domain::Track &row : deviceRows(stick)) {
+        const fs::path file = pathFromUtf8(row.filePath);
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "audio of row " << row.sourceId;
+    }
+    return stick;
+}
+
+ByTrack tagsOf(const std::vector<domain::Track> &rows)
+{
+    ByTrack tags;
+    for (const domain::Track &row : rows) {
+        Ids &ids = tags[row.sourceId];
+        for (const auto &tag : row.myTags.tags) {
+            ids.insert(tag.id);
+        }
+        check(row.myTags.read(), "the tags of row " + row.sourceId + " of " + row.format + " read");
+    }
+    return tags;
+}
+
+// Both files of the stick say the same, and this.
+void checkTags(const Stick &stick, const ByTrack &expected, const std::string &what)
+{
+    check(tagsOf(deviceRows(stick)) == expected, what + ": exportExt.pdb");
+    check(tagsOf(plusRows(stick)) == expected, what + ": OneLibrary");
+}
+
+domain::Track copyOf(const Stick &stick, const std::string &id)
+{
+    auto rows = deviceRows(stick);
+    const auto plus = plusRows(stick);
+    rows.insert(rows.end(), plus.begin(), plus.end());
+    for (const domain::Track &file : application::collapseCatalogRows(rows)) {
+        if (domain::rowIdIn(file, "rekordbox") == id) {
+            return file;
+        }
+    }
+    check(false, "the stick lists row " + id);
+    return {};
+}
+
+domain::DuplicateCleanupPlan planOf(const Stick &stick, const std::string &kept, const std::vector<std::string> &removed)
+{
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = copyOf(stick, kept);
+    plan.group.tracks = {plan.survivor};
+    for (const std::string &id : removed) {
+        plan.toRemove.push_back(copyOf(stick, id));
+        plan.group.tracks.push_back(plan.toRemove.back());
+        plan.removedShiftMs.push_back(0.0);
+    }
+    return plan;
+}
+
+std::shared_ptr<PendingChange> cleanUp(const Stick &stick, const std::string &kept, const std::vector<std::string> &removed)
+{
+    return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), pathToQString(stick.pioneer()),
+                                                planOf(stick, kept, removed), 1);
+}
+
+SaveLoopResult save(const Stick &stick, const std::vector<std::shared_ptr<PendingChange>> &changes,
+                    application::CancellationToken token = {})
+{
+    LibraryCatalogCache::instance().invalidate("rekordbox", pathToUtf8(stick.pioneer()));
+    LibraryCatalogCache::instance().invalidate("onelibrary", pathToUtf8(stick.pioneer()));
+    SaveContext ctx(token, application::NullProgressReporter::instance(), {}, pathToQString(stick.pioneer()), QString());
+    SaveLoopResult result = runSaveLoop(changes, ctx);
+    for (const QString &note : result.notes) {
+        std::cout << "note: " << note.toStdString() << "\n";
+    }
+    if (!result.error.isEmpty()) {
+        std::cout << "error: " << result.error.toStdString() << "\n";
+    }
+    return result;
+}
+
+bool saysTagsStayed(const SaveLoopResult &result)
+{
+    return std::count_if(result.notes.begin(), result.notes.end(),
+                         [](const QString &note) { return note.contains(QLatin1String("exportExt.pdb")); })
+        == 1;
+}
+
+void checkCleaned(const SaveLoopResult &result, const std::string &what)
+{
+    check(result.error.isEmpty() && result.appliedIds.size() == 1 && result.leftAloneIds.isEmpty(), what + " is cleaned up");
+    check(!saysTagsStayed(result), what + ": the save has nothing to say of the tags");
+}
+
+// The one page of a table, without the number of the edit that wrote it last.
+std::string pageOf(const ExportExtFile &file, std::size_t at)
+{
+    std::string page = file.bytes.substr(at, file.pageLength());
+    page.replace(16, 4, 4, '\0');
+    return page;
+}
+
+void bytesCase()
+{
+    // rekordbox took track 3's one tag out between these two exports. Track
+    // 2's is made the same one in both, so that it is there already.
+    const Stick before = freshStick("bytes_before", 1);
+    const Stick after = freshStick("bytes_after", 2);
+    for (const Stick *stick : {&before, &after}) {
+        ExportExtFile file(stick->ext());
+        file.put(file.tagged(2).row + 8, kFifteen);
+        file.save();
+    }
+    const ExportExtFile was(before.ext());
+    PdbRowWriter writer(pathToUtf8(before.ext()), PdbRowWriter::Format::ExportExt);
+    check(writer.taggedTracks() == Ids{1, 2, 3}, "the tracks that have a tag");
+    check(writer.moveTagLinks({{3, 2}}) == 1, "one row is changed");
+    check(writer.commit(), "the file is written: " + writer.commitRefusal());
+    const ExportExtFile ours(before.ext());
+    const ExportExtFile theirs(after.ext());
+    const auto type = ExportExtFile::TagTracks;
+    check(pageOf(ours, ours.lastPage(type)) == pageOf(theirs, theirs.lastPage(type)), "the page of rows is rekordbox's");
+    check(pageOf(ours, ours.firstPage(type)) == pageOf(theirs, theirs.firstPage(type)), "the page of the index is rekordbox's");
+    check(ours.bytes.size() == was.bytes.size(), "no page is added");
+    bool othersSame = true;
+    for (std::size_t at = ours.pageLength(); at < ours.bytes.size(); at += ours.pageLength()) {
+        if (at != ours.firstPage(type) && at != ours.lastPage(type)) {
+            othersSame = othersSame && ours.bytes.compare(at, ours.pageLength(), was.bytes, at, ours.pageLength()) == 0;
+        }
+    }
+    check(othersSame, "every other page is as it was");
+}
+
+void chainCase()
+{
+    const Stick stick = freshStick("chain");
+    PdbRowWriter writer(pathToUtf8(stick.ext()), PdbRowWriter::Format::ExportExt);
+    check(writer.moveTagLinks({{3, 2}, {2, 1}}) == 3, "three rows are changed");
+    check(writer.commit(), "the file is written: " + writer.commitRefusal());
+    const ByTrack expected = {{"1", {kEight, kNine, kFifteen}}, {"2", {}}, {"3", {}}};
+    check(tagsOf(deviceRows(stick)) == expected, "all tags are the last track's");
+}
+
+void refused(const std::string &name, const std::function<void(ExportExtFile &)> &damage)
+{
+    const Stick stick = freshStick("strict");
+    ExportExtFile file(stick.ext());
+    damage(file);
+    file.save();
+    PdbRowWriter writer(pathToUtf8(stick.ext()), PdbRowWriter::Format::ExportExt);
+    bool threw = false;
+    try {
+        writer.moveTagLinks({{3, 2}});
+    } catch (const TagLinksUnknown &e) {
+        threw = true;
+        std::cout << "refused: " << e.what() << "\n";
+    }
+    check(threw && !writer.hasEdits(), name + " is refused, nothing changed");
+}
+
+void strictCase()
+{
+    const auto type = ExportExtFile::TagTracks;
+    refused("a row that ends otherwise", [](ExportExtFile &f) { f.put(f.tagged(1).row + 12, 7); });
+    refused("a row past the page's rows", [](ExportExtFile &f) { f.put(f.tagged(1).offsetAt, 4000, 2); });
+    refused("two rows in one place", [](ExportExtFile &f) { f.put(f.tagged(2).offsetAt, f.get(f.tagged(3).offsetAt, 2), 2); });
+    refused("a page of another number", [](ExportExtFile &f) { f.put(f.lastPage(type) + 4, 99); });
+    refused("a page that counts otherwise", [](ExportExtFile &f) { f.clearPresent(f.tagged(1)); });
+    refused("a chain that goes round", [](ExportExtFile &f) { f.put(f.firstPage(type) + ExportExtFile::NextPage,
+                                                                    f.get(f.firstPage(type) + 4)); });
+}
+
+void onlyCase()
+{
+    const Stick stick = freshStick("only");
+    checkCleaned(save(stick, {cleanUp(stick, "2", {"3"})}), "a copy whose tag the kept one lacks");
+    checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight, kFifteen}}}, "the kept copy has both");
+}
+
+void bothCase()
+{
+    const Stick stick = freshStick("both");
+    checkCleaned(save(stick, {cleanUp(stick, "1", {"2"})}), "a copy whose tag the kept one has");
+    checkTags(stick, {{"1", {kEight, kNine}}, {"3", {kFifteen}}}, "the kept copy has it once");
+    PdbRowWriter writer(pathToUtf8(stick.ext()), PdbRowWriter::Format::ExportExt);
+    check(writer.taggedTracks() == Ids{1, 3}, "no row of the removed copy is left");
+}
+
+void twoCase()
+{
+    const Stick stick = freshStick("two");
+    checkCleaned(save(stick, {cleanUp(stick, "3", {"1", "2"})}), "two copies with one tag in common");
+    checkTags(stick, {{"3", {kEight, kNine, kFifteen}}}, "the kept copy has every tag");
+}
+
+void untaggedCase()
+{
+    const Stick stick = freshStick("untagged", 2);
+    const std::string before = bytesOf(stick.ext());
+    checkCleaned(save(stick, {cleanUp(stick, "2", {"3"})}), "a copy without a tag");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is not written");
+}
+
+void damagedCase()
+{
+    const Stick stick = freshStick("damaged");
+    const auto change = cleanUp(stick, "2", {"3"});
+    ExportExtFile file(stick.ext());
+    file.put(file.tagged(1).row + 12, 7);
+    file.save();
+    const std::string before = bytesOf(stick.ext());
+    const SaveLoopResult result = save(stick, {change});
+    check(result.error.isEmpty() && result.appliedIds.size() == 1 && result.leftAloneIds.isEmpty(), "the copy is removed");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as it was");
+    check(saysTagsStayed(result), "the save says so, once");
+    check(deviceRows(stick).size() == 2 && plusRows(stick).size() == 2, "both libraries list two tracks");
+    check(tagsOf(plusRows(stick)).at("2") == Ids{kEight, kFifteen}, "OneLibrary's tags moved");
+}
+
+void undoCase()
+{
+    const Stick stick = freshStick("undo");
+    const std::string before = bytesOf(stick.ext());
+    const SaveLoopResult result = save(stick, {cleanUp(stick, "2", {"3"})});
+    checkCleaned(result, "the group");
+    check(bytesOf(stick.ext()) != before, "exportExt.pdb was written");
+    // With the save's fingerprints: a file it wrote and did not note is one
+    // Undo refuses to go over.
+    const SaveLoopResult undone =
+        save(stick, {std::make_shared<RestoreBackupsChange>(result.backups, result.afterFingerprints)});
+    check(undone.error.isEmpty(), "Undo Last Save goes through");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as before the save");
+    checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight}}, {"3", {kFifteen}}}, "every track has its tags back");
+}
+
+class CancelsOnceDone : public CleanupGroupChange
+{
+public:
+    CancelsOnceDone(const Stick &stick, domain::DuplicateCleanupPlan plan, application::CancellationToken token)
+        : CleanupGroupChange(QStringLiteral("rekordbox"), pathToQString(stick.pioneer()), std::move(plan), 1),
+          m_token(std::move(token))
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const ChangeOutcome outcome = CleanupGroupChange::apply(ctx);
+        m_token.cancel();
+        return outcome;
+    }
+
+private:
+    application::CancellationToken m_token;
+};
+
+class Fails : public CleanupGroupChange
+{
+public:
+    using CleanupGroupChange::CleanupGroupChange;
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::failure(QStringLiteral("made to fail")); }
+};
+
+void cancelledCase()
+{
+    const Stick stick = freshStick("cancelled");
+    application::CancellationToken token;
+    const auto first = std::make_shared<CancelsOnceDone>(stick, planOf(stick, "2", {"3"}), token);
+    const SaveLoopResult result = save(stick, {first, cleanUp(stick, "1", {"2"})}, token);
+    check(result.cancelled && result.error.isEmpty() && result.appliedIds.size() == 1, "the first group alone is in");
+    checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight, kFifteen}}}, "its tag has moved");
+}
+
+void failedCase()
+{
+    const Stick stick = freshStick("failed");
+    const std::string before = bytesOf(stick.ext());
+    const auto second = std::make_shared<Fails>(QStringLiteral("rekordbox"), pathToQString(stick.pioneer()),
+                                                planOf(stick, "1", {"2"}), 1);
+    const SaveLoopResult result = save(stick, {cleanUp(stick, "2", {"3"}), second});
+    check(!result.error.isEmpty() && result.rolledBack, "the save goes back");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as before the save");
+    checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight}}, {"3", {kFifteen}}}, "every track has its own tags");
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const std::string which = argc >= 2 ? argv[1] : "";
+    const fs::path scratch = testing::scratchRoot() / ("moved_tag_links_home_" + which);
+    std::error_code ec;
+    fs::remove_all(scratch, ec);
+    fs::create_directories(scratch);
+    testing::sandboxSeabassHome(scratch / "home");
+    testing::sandboxSettings(scratch / "config");
+    QCoreApplication app(argc, argv);
+    const std::map<std::string, void (*)()> cases = {
+        {"bytes", bytesCase},       {"chain", chainCase},         {"strict", strictCase},
+        {"only", onlyCase},         {"both", bothCase},           {"two", twoCase},
+        {"untagged", untaggedCase}, {"damaged", damagedCase},     {"undo", undoCase},
+        {"cancelled", cancelledCase}, {"failed", failedCase},
+    };
+    const auto found = cases.find(which);
+    if (found == cases.end()) {
+        std::cerr << "usage: moved_tag_links_test <case>, see the top of the source\n";
+        return 2;
+    }
+    found->second();
+    return failures ? 1 : 0;
+}

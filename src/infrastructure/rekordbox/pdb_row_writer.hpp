@@ -71,6 +71,14 @@ public:
 // setTrackFilePath() refuses with, for a caller that asks first.
 std::string trackPathLengthRefusal(const std::string &what, size_t length, size_t capacity);
 
+// The table of an exportExt.pdb saying which track has which My Tag is not
+// as every one seen: nothing of it may be changed.
+class TagLinksUnknown : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class PdbRowWriter
 {
 public:
@@ -492,6 +500,16 @@ public:
     // every playlist_entries page exactly once. Returns the number of
     // rows affected.
     size_t reassignPlaylistMemberships(uint32_t oldTrackId, uint32_t newTrackId);
+
+    // Format::ExportExt: the tracks that have a My Tag, by export.pdb's ids.
+    // Throws TagLinksUnknown.
+    std::set<uint32_t> taggedTracks() const;
+    // Format::ExportExt: each first track's My Tags go to the second, one
+    // pair after the other, so a track may be given tags and pass them on. A
+    // tag the second has already is taken out, as rekordbox takes one out.
+    // Every row stays where it is, no page is added. Returns the number of
+    // rows changed. Throws TagLinksUnknown, with nothing changed.
+    size_t moveTagLinks(const std::vector<std::pair<uint32_t, uint32_t>> &moves);
 
     // Takes trackId out of playlistId: clears the presence bit of every
     // playlist_entry row of that pair, with rekordbox's deletion
@@ -1160,7 +1178,9 @@ private:
     // Lists a playlist or playlist-tree page this session deleted rows
     // from on its table's index page, as rekordbox does; called by
     // commit().
-    void listDeletionInTableIndex(uint32_t pageIndex);
+    // exportExt.pdb's table of tagged tracks too, whose index says besides
+    // how many entries the last edit made: `tagPagesListed` counts them.
+    void listDeletionInTableIndex(uint32_t pageIndex, uint16_t &tagPagesListed);
     // Clears one row's presence bit with rekordbox's bookkeeping (#62):
     // num_rows one lower and page_flags' 0x10 ("this page has deleted
     // rows") set, as on every page rekordbox deleted from. A row already
