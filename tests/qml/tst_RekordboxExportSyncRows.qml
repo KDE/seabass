@@ -562,6 +562,8 @@ TestCase {
         compare(findChild(page, "keptOutText").text, "1 change is left out until rekordbox changes it.");
         fake.keptOutCount = 3;
         compare(findChild(page, "keptOutText").text, "3 changes are left out until rekordbox changes them.");
+        // The line has only just appeared: a click aims at where it is laid out.
+        verify(waitForPolish(testCase.Window.window));
         mouseClick(findChild(page, "showKeptOutButton"));
         compare(fake.showCalls, 1);
         fake.keptOutShown = true;
