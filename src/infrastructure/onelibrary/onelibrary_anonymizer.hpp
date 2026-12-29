@@ -45,8 +45,9 @@ struct OneLibraryAnonymizationResult
 OneLibraryAnonymizationResult anonymizeOneLibraryDatabase(const std::string &dbPath);
 
 // "table.column" of every column of that database that holds a text an
-// export may not (#598), and "content.masterContentId" when a track still
-// has the number it has in the rekordbox database it came from. The file is
+// export may not (#598), and "content.masterContentId" or "content.masterDbId"
+// when a track still has the number it has in the rekordbox database it came
+// from, or the number of that database (#596). The file is
 // encrypted, so nothing that reads bytes sees any of it. Throws when the
 // database cannot be read.
 std::vector<std::string> oneLibraryColumnsWithOtherTexts(const std::string &dbPath);

@@ -3,11 +3,17 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <optional>
+#include <set>
 #include <string>
+#include <vector>
 
 #include <sqlite3.h>
 
@@ -21,6 +27,77 @@
 
 using namespace seabass::infrastructure::engine;
 namespace fs = std::filesystem;
+
+namespace
+{
+
+std::vector<std::string> rowsOf(const fs::path &database, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    assert(sqlite3_open(seabass::pathToUtf8(database).c_str(), &handle) == SQLITE_OK);
+    sqlite3_stmt *stmt = nullptr;
+    const int prepared = sqlite3_prepare_v2(handle, sql.c_str(), -1, &stmt, nullptr);
+    if (prepared != SQLITE_OK) {
+        std::cerr << sqlite3_errmsg(handle) << ": " << sql << "\n";
+    }
+    assert(prepared == SQLITE_OK);
+    std::vector<std::string> rows;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto *text = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+        rows.emplace_back(text != nullptr ? text : "");
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(handle);
+    return rows;
+}
+
+// "table.column" to how many rows hold a text or a blob there.
+std::map<std::string, long long> filledColumns(const fs::path &database)
+{
+    std::map<std::string, long long> filled;
+    for (const std::string &table : rowsOf(database, "SELECT name FROM sqlite_master WHERE type = 'table'")) {
+        for (const std::string &column : rowsOf(database, "SELECT name FROM pragma_table_xinfo('" + table + "')")) {
+            const std::string name = "\"" + column + "\"";
+            const long long rows = std::stoll(rowsOf(database, "SELECT count(*) FROM \"" + table + "\" WHERE typeof(" + name
+                                                                   + ") IN ('text', 'blob') AND length(CAST(" + name
+                                                                   + " AS BLOB)) > 0")[0]);
+            if (rows > 0) {
+                filled[table + "." + column] = rows;
+            }
+        }
+    }
+    return filled;
+}
+
+// The columns an export is meant to come without. One that is emptied and
+// not here is one somebody has to look at: is it a text a person typed, or
+// something the export needs, like the cues?
+const std::set<std::string> meantToBeEmptied = {
+    "AlbumArt.albumArt", "OfflineStreamingMetadata.licenseSecurityToken", "OfflineStreamingMetadata.productId",
+    "Pack.changeLogDatabaseUuid", "Pack.packId", "Smartlist.lastEditTime", "Smartlist.listUuid",
+    "Smartlist.nextListUuid", "Smartlist.nextPlaylistPath", "Smartlist.parentPlaylistPath", "Smartlist.rules",
+    "Smartlist.title", "Track.albumArt",
+    // A digest of the picture in the song's file. Seabass reads it nowhere.
+    "Track.albumArtSourceHash", "Track.composer", "Track.remixer",
+};
+
+// Whether every column that lost a text or a blob between the two is one of
+// those; says which is not.
+bool onlyMeantColumnsEmptied(const std::map<std::string, long long> &before, const fs::path &exported)
+{
+    const auto after = filledColumns(exported);
+    bool all = true;
+    for (const auto &[column, rows] : before) {
+        const auto left = after.find(column);
+        if ((left == after.end() || left->second < rows) && meantToBeEmptied.count(column) == 0) {
+            std::cerr << "the export lost what was in " << column << "\n";
+            all = false;
+        }
+    }
+    return all;
+}
+
+}  // namespace
 
 int main()
 {
@@ -613,6 +690,94 @@ int main()
         sqlite3_close(handle);
     }
     std::cout << "case 16 (a text nobody said may stay is taken out, and the library's id with it) OK\n";
+
+    // What a track is worth having for: its cues, loops, beat grid and
+    // waveform. Engine 2.x keeps all of it in Track, 3.x in a table of its
+    // own. And a streaming link of a service with a blank in its name.
+    for (const auto schema : {djinterop::engine::engine_schema::schema_2_18_0, djinterop::engine::engine_schema::schema_2_21_2,
+                              djinterop::engine::engine_schema::schema_3_0_2}) {
+        const std::string version = djinterop::engine::to_string(schema);
+        const fs::path source = root / ("analysed-source-" + version) / "Engine Library";
+        const fs::path dest = root / ("analysed-dest-" + version) / "Engine Library";
+        fs::create_directories(source.parent_path());
+        std::int64_t id = 0;
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(source), schema);
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Analysed";
+            snapshot.relative_path = "../Contents/analysed.wav";
+            snapshot.sample_rate = 44100.0;
+            snapshot.sample_count = 44100ull * 120;
+            snapshot.duration = std::chrono::milliseconds(120000);
+            snapshot.bpm = 120.0;
+            snapshot.beatgrid = {{-4, -2.0 * 22050}, {236, 238.0 * 22050}};
+            snapshot.waveform =
+                std::vector<djinterop::waveform_entry>(1024, djinterop::waveform_entry{{10, 255}, {20, 255}, {30, 255}});
+            auto track = db.create_track(snapshot);
+            id = track.id();
+            djinterop::hot_cue cue;
+            cue.label = "Wintercue";
+            cue.sample_offset = 44100.0;
+            track.set_hot_cue_at(2, cue);
+            djinterop::loop loop;
+            loop.label = "Winterloop";
+            loop.start_sample_offset = 88200.0;
+            loop.end_sample_offset = 176400.0;
+            track.set_loop_at(1, loop);
+        }
+        const fs::path sourceDb = source / "Database2" / "m.db";
+        rowsOf(sourceDb, "UPDATE Track SET streamingSource = 'Beatport LINK', "
+                         "uri = 'streaming://Beatport%20LINK/Track/918273645'");
+        const bool inTrack = !rowsOf(sourceDb, "SELECT 1 FROM pragma_table_xinfo('Track') WHERE name = 'quickCues'").empty();
+        assert(inTrack == (version[0] == '2'));
+        const std::string packed = "SELECT hex(trackData) || ' ' || hex(overviewWaveFormData) || ' ' || hex(beatData) FROM "
+            + std::string(inTrack ? "Track" : "PerformanceData");
+        const auto packedBefore = rowsOf(sourceDb, packed);
+        assert(packedBefore.size() == 1 && packedBefore[0].find("  ") == std::string::npos && packedBefore[0].size() > 1000);
+        const auto before = filledColumns(sourceDb);
+
+        const auto result = anonymizeEngineLibrary(seabass::pathToUtf8(source), seabass::pathToUtf8(dest));
+        assert(result.errorMessage.empty() && result.tracksRefused == 0);
+
+        const fs::path exported = dest / "Database2" / "m.db";
+        assert(rowsOf(exported, packed) == packedBefore && "the waveform and the beat grid stay as they are");
+        assert(onlyMeantColumnsEmptied(before, exported));
+        assert(engineColumnsWithOtherTexts(seabass::pathToUtf8(dest)).empty());
+        auto db = djinterop::engine::load_database(seabass::pathToUtf8(dest));
+        const auto track = db.track_by_id(id);
+        assert(track.has_value());
+        const auto cues = track->hot_cues();
+        assert(cues.size() > 2 && cues[2] && cues[2]->sample_offset == 44100.0 && cues[2]->label.rfind("Cue ", 0) == 0);
+        const auto loops = track->loops();
+        assert(loops.size() > 1 && loops[1] && loops[1]->start_sample_offset == 88200.0
+               && loops[1]->end_sample_offset == 176400.0 && loops[1]->label.rfind("Cue ", 0) == 0);
+        assert(track->beatgrid().size() == 2 && !track->waveform().empty());
+        assert(rowsOf(exported, "SELECT uri FROM Track")[0] == "streaming://Beatport%20LINK/Track/" + std::to_string(id));
+        std::cout << "case 17 (" << version << ": cues, loops, beat grid, waveform and the service's name stay) OK\n";
+    }
+
+    // The libraries of the tests, which hold what real ones do: no column is
+    // emptied that nobody meant to be.
+    for (const std::string &name : {std::string("anonymized_library/engine"), std::string("one_stick_two_catalogs/engine"),
+                                    std::string("duplicate_engine_library"), std::string("cue-offsets/stick/Engine Library")}) {
+        const fs::path library = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / seabass::pathFromUtf8(name);
+        assert(fs::is_regular_file(library / "Database2" / "m.db") && "the fixture is there");
+        const fs::path source = root / "fixture-source";
+        const fs::path dest = root / "fixture-dest";
+        fs::remove_all(source);
+        fs::remove_all(dest);
+        fs::create_directories(source / "Database2");
+        const fs::path sourceDb = source / "Database2" / "m.db";
+        fs::copy_file(library / "Database2" / "m.db", sourceDb);
+        // Rows of tracks that are gone may go too.
+        rowsOf(sourceDb, "DELETE FROM PerformanceData WHERE trackId NOT IN (SELECT id FROM Track)");
+        const auto before = filledColumns(sourceDb);
+        assert(before.count("Track.path") == 1);
+        const auto result = anonymizeEngineLibrary(seabass::pathToUtf8(source), seabass::pathToUtf8(dest));
+        assert(result.errorMessage.empty());
+        assert(onlyMeantColumnsEmptied(before, dest / "Database2" / "m.db"));
+        std::cout << "case 18 (" << name << ": only what is meant to be is emptied) OK\n";
+    }
 
     std::cout << "all cases passed\n";
     return 0;

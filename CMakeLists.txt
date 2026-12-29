@@ -8277,6 +8277,7 @@ add_executable(libdjinterop_engine_anonymizer_test
     tests/libdjinterop_engine_anonymizer_test.cpp
 )
 target_link_libraries(libdjinterop_engine_anonymizer_test PRIVATE seabass_core_testing)
+target_compile_definitions(libdjinterop_engine_anonymizer_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_include_directories(libdjinterop_engine_anonymizer_test PRIVATE src)
 target_link_libraries(libdjinterop_engine_anonymizer_test PRIVATE DjInterop SQLite::SQLite3)
 add_test(NAME libdjinterop_engine_anonymizer_test COMMAND libdjinterop_engine_anonymizer_test)

@@ -116,7 +116,7 @@ bool isFileKind(const std::string &text)
 // thing it is, and the row's own number.
 bool isStreamingLink(const std::string &text)
 {
-    static const std::regex form("streaming://([A-Za-z0-9_ -]+/)+[0-9]+");
+    static const std::regex form("streaming://(([A-Za-z0-9_ -]|%20)+/)+[0-9]+");
     return std::regex_match(text, form);
 }
 
@@ -189,6 +189,12 @@ const std::vector<KeptColumn> &keptColumns(LibraryDatabase kind)
         {"Track", "streamingSource", nullptr, false},
         {"Track", "uri", isStreamingLink, false},
         {"Track", "originDatabaseUuid", isNeutralLibraryId, true},
+        // Up to 2.21 the five below are here; PerformanceData is a view then.
+        {"Track", "trackData", nullptr, false},
+        {"Track", "overviewWaveFormData", nullptr, false},
+        {"Track", "beatData", nullptr, false},
+        {"Track", "quickCues", nullptr, false},
+        {"Track", "loops", nullptr, false},
         // Packed numbers. The names of cues and loops in two of them are
         // replaced one by one, and a track where that fails stops the export.
         {"PerformanceData", "trackData", nullptr, false},

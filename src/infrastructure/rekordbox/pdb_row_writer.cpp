@@ -27,6 +27,7 @@
 #include "infrastructure/work_counters.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
 #include "infrastructure/rekordbox/little_endian.hpp"
+#include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 
 namespace seabass::infrastructure::rekordbox
@@ -2045,10 +2046,17 @@ int PdbRowWriter::overwriteTrackLibraryNumbers()
     }
     int changed = 0;
     for (const TrackLibraryNumber &track : trackLibraryNumbers(m_buffer)) {
-        if (track.number == 0 || track.number == track.trackId) {
+        const bool number = track.number != 0 && track.number != track.trackId;
+        const bool database = !infrastructure::isNeutralDatabaseNumber(track.database);
+        if (!number && !database) {
             continue;
         }
-        writeU32LE(m_buffer, track.at, track.trackId);
+        if (number) {
+            writeU32LE(m_buffer, track.at, track.trackId);
+        }
+        if (database) {
+            writeU32LE(m_buffer, track.databaseAt, infrastructure::NeutralDatabaseNumber);
+        }
         m_editedPageIndices.insert(static_cast<uint32_t>(track.at / readU32LE(m_buffer, HeaderLenPageOffset)));
         ++changed;
     }
