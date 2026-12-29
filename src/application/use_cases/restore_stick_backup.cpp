@@ -3066,7 +3066,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         written.clear();
         flushedFiles = 0;
         unflushedBytes = 0;
-        summary.writesUnconfirmed = false;
+        summary.writesUnconfirmed = summary.flushFailed;  // a lost write is reported once
         return {};
     };
 
@@ -3410,7 +3410,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             if (infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), group, groupError, &closes)) {
                 flushedFiles = written.size();
                 unflushedBytes = 0;
-                summary.writesUnconfirmed = false;
+                summary.writesUnconfirmed = summary.flushFailed;
                 wrote(bytesPassed);
                 reporter.tick(progress.filesDone);
                 report(RestoreProgress::Phase::Writing);

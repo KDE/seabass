@@ -399,6 +399,26 @@ int main()
         options.exact = false;
         assert(!RestoreStickBackup::execute(options).onlyTheBackupThere);
         seabass::infrastructure::setFilesystemFlushForTests({});
+
+        // The first of the two fails instead, and the last goes well: the
+        // system reports a lost write once.
+        fs::remove_all(f.target / "PIONEER");
+        writeFile(f.target / "extra-not-in-the-backup.txt", "only on the drive", 1'600'000'000);
+        options.exact = true;
+        options.earlierFailedFlush.reset();
+        int flushes = 0;
+        seabass::infrastructure::setFilesystemFlushForTests(
+            [&, prefix = seabass::pathToUtf8(f.target)](const std::string &path, std::error_code &error) {
+                if (path.rfind(prefix, 0) != 0 || flushes++ > 0) {
+                    return seabass::infrastructure::FilesystemFlush::Done;
+                }
+                error = std::error_code(EIO, std::generic_category());
+                return seabass::infrastructure::FilesystemFlush::Failed;
+            });
+        const RestoreSummary first = RestoreStickBackup::execute(options);
+        assert(flushes > 1 && first.flushFailed && first.writesUnconfirmed);
+        assert(!everyFileIsThere(first) && !first.onlyTheBackupThere);
+        seabass::infrastructure::setFilesystemFlushForTests({});
         std::cout << "case last-flush-alone (a failed flush with no file waiting counts) OK\n";
     }
 
