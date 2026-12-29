@@ -1171,7 +1171,7 @@ void RestoreBackupsChange::leaveOutWhatIsGone(SaveContext &ctx, const std::set<s
         while (root.size() > 1 && root.back() == '/') {
             root.pop_back();
         }
-        return path.size() > root.size() && path.compare(0, root.size(), root) == 0 && path[root.size()] == '/';
+        return path.size() > root.size() && path.compare(0, root.size(), root) == 0 && path[root.size()] == '/';  // path-ok: a file's place under the stick's root
     };
 #endif
     std::set<std::string> restoredKeys;
