@@ -291,6 +291,9 @@ fs::path rekordboxStick(const fs::path &fixture, const std::string &name)
     fs::create_directories(root);
     std::error_code ec;
     testing::copyPioneerFixture(fixture / "rekordbox", root / "PIONEER", ec);
+    if (ec) {
+        std::cerr << "the fixture was not copied to " << pathToUtf8(root) << ": " << ec.message() << "\n";
+    }
     assert(!ec);
     fs::remove(root / "PIONEER" / "rekordbox" / "exportLibrary.db");
     fs::remove(root / "PIONEER" / "rekordbox" / "exportLibrary.db-wal");
@@ -1044,6 +1047,11 @@ int main(int argc, char **argv)
                       << ", read the same " << readSame << "\n";
             found.push_back({same, sameBut, readSame, writtenAgain.contains(name), allBytes.size() <= eachBytes.size(),
                              onlyEntriesDiffer(allBytes, eachBytes, exportPdbOf(probe / "PIONEER"))});
+            // Two sticks a scenario: on a FAT32 disk with large clusters
+            // each takes 255 MB.
+            std::error_code ec;
+            fs::remove_all(one, ec);
+            fs::remove_all(all, ec);
         }
         for (const Found &f : found) {
             assert(f.readSame && "the reader reads the same playlists from both");
