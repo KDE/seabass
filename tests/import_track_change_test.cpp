@@ -2683,7 +2683,7 @@ int main(int argc, char **argv)
             return true;
         };
         const QString engineIs = QStringLiteral("the Engine library");
-        const QString oneIs = QStringLiteral("OneLibrary on");
+        const QString oneIs = QStringLiteral("OneLibrary there uses it too");
         const QString song = QString::fromUtf8("04 Imported S\xc3\xb6ng.flac");
         // One that does not read: Undo asks, and the song stays with a yes.
         const auto asks = [&](const char *when) {
