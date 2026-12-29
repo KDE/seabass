@@ -1271,9 +1271,8 @@ int main()
         summary = RestoreStickBackup::execute(options);
         assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksUnknown == 1);
         assert(coverLinksSentence(summary)
-               == "2 covers copied into the Engine library, 0 renamed to C. 1 cover was left as before, because nothing on "
-                  "this drive says which picture belongs to the song. Library Health > Cover Art looks for them in "
-                  "rekordbox's own list and in the songs themselves.");
+               == "2 covers copied into the Engine library, 0 renamed to C. 1 cover still names another stick, because this "
+                  "drive has another picture under its number. Open Library Health > Cover Art: it looks for the right one.");
         assert(isStoredCoverFile(p.target, coverOf(p.target, own[0])));
         assert(coverOf(p.target, own[2]).hash == "image://fileart//media/STICK/PIONEER/Artwork/00001/cover2.jpg");
 

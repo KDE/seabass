@@ -1137,10 +1137,12 @@ std::string coverLinksSentence(const RestoreSummary &summary)
     return std::to_string(summary.coversCopied) + " covers copied into the Engine library, "
            + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + "."
            + (summary.coverLinksUnknown == 0 ? std::string()
-              : (summary.coverLinksUnknown == 1 ? std::string(" 1 cover was")
-                                                : " " + std::to_string(summary.coverLinksUnknown) + " covers were")
-                  + " left as before, because nothing on this drive says which picture belongs to the song. Library Health > "
-                    "Cover Art looks for them in rekordbox's own list and in the songs themselves.");
+              : summary.coverLinksUnknown == 1
+                  ? std::string(" 1 cover still names another stick, because this drive has another picture under its number. "
+                                "Open Library Health > Cover Art: it looks for the right one.")
+                  : " " + std::to_string(summary.coverLinksUnknown)
+                      + " covers still name another stick, because this drive has other pictures under their numbers. Open "
+                        "Library Health > Cover Art: it looks for the right ones.");
 }
 
 std::string extrasStayReason(const BackupManifest &manifest)
