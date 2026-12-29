@@ -127,7 +127,7 @@ void theNewestWorkIsNotWrittenOver()
     assert(advice.state == StickBackupAdvice::State::Outdated && advice.updateSource.kind == Kind::None);
 
     // The older library of the two, with a time that can be right: offered.
-    writtenAt(now - 86400);
+    writtenAt(now - 2 * 86400);
     input.catalogModifiedAtUnix = stick_backup::libraryChangedAt(options.stickRoot, now);
     advice = adviseStickBackup(input);
     assert(advice.state == StickBackupAdvice::State::BehindBackup && advice.updateSource.kind == Kind::DiskBackup);
@@ -135,15 +135,16 @@ void theNewestWorkIsNotWrittenOver()
     input.peers = second;
     assert(adviseStickBackup(input).updateSource.kind == Kind::Stick);
 
-    // The same file, read an hour or five and three quarters of it earlier.
+    // The same file, read an hour or five and three quarters of it earlier,
+    // or in Tokyo after Los Angeles, and at most 26 hours.
     input.backups = {RestoreStickBackup::describe(options.archivePath)};
     input.peers.clear();
-    for (const std::int64_t shift : {3600, 3602, 3598, 20'700}) {
+    for (const std::int64_t shift : {3600, 3602, 3598, 20'700, 61'200, 93'600}) {
         input.catalogModifiedAtUnix = input.backups[0].libraryChangedAtUnix - shift;
         advice = adviseStickBackup(input);
         assert(advice.state == StickBackupAdvice::State::Outdated && advice.updateSource.kind == Kind::None);
     }
-    for (const std::int64_t later : {3000, 54'000}) {
+    for (const std::int64_t later : {3000, 97'200}) {
         input.catalogModifiedAtUnix = input.backups[0].libraryChangedAtUnix - later;
         assert(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup);
     }

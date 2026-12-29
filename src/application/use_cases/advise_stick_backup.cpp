@@ -33,11 +33,11 @@ bool newerThan(std::int64_t a, std::int64_t b)
 // The same between a backup and a stick, which were read at different times:
 // FAT keeps local time, so with the change to summer time, or on a trip, a
 // file nobody touched reads whole hours or quarters of one earlier or later.
-// Such a difference says nothing.
+// Such a difference says nothing. Two zones can be 26 hours apart.
 bool newerThanReadBefore(std::int64_t a, std::int64_t b)
 {
     constexpr std::int64_t QuarterHourSeconds = 15 * 60;
-    constexpr std::int64_t LargestShiftSeconds = 14 * 60 * 60;
+    constexpr std::int64_t LargestShiftSeconds = 26 * 60 * 60;
     const std::int64_t apart = a - b;
     const std::int64_t rest = apart % QuarterHourSeconds;
     const bool mayBeShift = apart <= LargestShiftSeconds + MtimeToleranceSeconds
