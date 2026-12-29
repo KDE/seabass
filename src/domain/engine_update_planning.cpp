@@ -23,6 +23,7 @@
 #include "domain/free_pad.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/playlist_sync.hpp"
+#include "domain/playlists_renamed_here.hpp"
 #include "domain/product_names.hpp"
 #include "domain/sync_last_check.hpp"
 #include "domain/track_matching.hpp"
@@ -1319,6 +1320,10 @@ private:
         }
         if (b.folder != r.folder) {
             return true;
+        }
+        // Just where it was before Seabass renamed it: the same (#562).
+        if (keepsNameOfBefore(now, *base, r.id)) {
+            return false;
         }
         // A member that did not read may be any of `b`'s, so `r` may hold
         // what `b` held (#508): the same playlist renamed, as it reads.
@@ -2881,7 +2886,8 @@ private:
             const bool ownChange = b
                 && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId
                     || (folderStays && pathAfterRenames(*b) != r.path));
-            const bool unsureWhich = b && (b->path != r.path || comesBack) && countOf(*b) == 1 && !b->folder
+            const bool nameOfBefore = b && ownChange && keepsNameOfBefore(now, *base, r.id);
+            const bool unsureWhich = !nameOfBefore && b && (b->path != r.path || comesBack) && countOf(*b) == 1 && !b->folder
                 && !r.folder && ownChange && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
                 unsureReuse(*b, r, state, parentDeps);
@@ -2914,18 +2920,24 @@ private:
                                                parentDeps);
                     // Engine's has other titles and no record (#324): the
                     // DJ's own, or this one as 1.0.5 wrote it. Asked, and
-                    // its tracks and their order wait for the answer.
-                    if (const EnginePlaylistInfo *other = titledOtherThanRecorded(*b)) {
+                    // its tracks and their order wait for the answer. So is
+                    // a name Seabass changed that rekordbox still has as it
+                    // was (#562): the export says nothing about it.
+                    const EnginePlaylistInfo *other = titledOtherThanRecorded(*b);
+                    if (other || nameOfBefore) {
                         const std::string what = r.folder ? "folder" : "playlist";
                         const std::string from = rename.fromPath;
                         EngineUpdateConflict conflict;
                         conflict.header = makeHeader(
                             key, false, true, EngineUpdateReason::BothChanged,
-                            changer() + " renamed the " + what + " " + quoted(recordedLeaf(*b)) + " " + placeOf(recordedTitles(*b))
-                                + " to " + quoted(r.path) + ", and " + engineName + " has a " + what + " "
-                                + quoted(other->titles.back()) + " " + placeOf(other->titles)
-                                + " that reads the same; Seabass cannot tell whether it is the renamed one or one of "
-                                  "your own",
+                            other ? changer() + " renamed the " + what + " " + quoted(recordedLeaf(*b)) + " "
+                                    + placeOf(recordedTitles(*b)) + " to " + quoted(r.path) + ", and " + engineName
+                                    + " has a " + what + " " + quoted(other->titles.back()) + " " + placeOf(other->titles)
+                                    + " that reads the same; Seabass cannot tell whether it is the renamed one or one of "
+                                      "your own"
+                                  : "You " + std::string(recordedLeaf(*b) == ownLeaf(r) ? "moved" : "renamed") + " this "
+                                    + what + " in Seabass to " + quoted(b->path) + "; rekordbox still has it as "
+                                    + quoted(r.path) + ". Change it in rekordbox too, and this is not asked again",
                             state, parentDeps);
                         conflict.rekordboxSide = "Rename " + quoted(from) + " to " + quoted(r.path) + " in "
                             + engineName;

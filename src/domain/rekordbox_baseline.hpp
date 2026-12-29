@@ -586,6 +586,10 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
 // decline `previous` holds for that old playlist (its playlist, member and
 // order keys), which was made about another item.
 //
+// A playlist Seabass renamed or moved that rekordbox still has at its old
+// name (#562, playlists_renamed_here.hpp) keeps the new one, and its note,
+// unless its rename back was applied.
+//
 // Seabass's own writes of the same save (restores onto rekordbox) are not
 // known here; the save merges them afterwards (recordSeabassWrites).
 //
@@ -678,7 +682,8 @@ bool ratingAndCommentSettled(std::optional<int> rekordboxRating, const std::stri
 // makers; a playlist or an entry taken is Seabass's where `before` lacked
 // it, so the save made it, and Unknown where `before` had it. An item that
 // leaves the record takes its origin with it. marksOwnAdditions stays as
-// it was.
+// it was. A playlist or folder the save renamed or moved is noted with where
+// rekordbox had it (#562, playlists_renamed_here.hpp).
 AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
                            const EngineAfterSave &engine, const std::set<std::string> &held = {});
 

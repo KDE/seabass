@@ -7,6 +7,7 @@
 #include "domain/cue_tolerance.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/junk_cue.hpp"
+#include "domain/playlists_renamed_here.hpp"
 
 #include <algorithm>
 #include <concepts>
@@ -625,7 +626,11 @@ void pruneItemOrigins(RekordboxBaseline &record)
     for (auto it = record.declined.begin(); it != record.declined.end();) {
         const std::string &key = it->first;
         bool keep = true;
-        if (key.starts_with(SeabassHead)) {
+        if (const auto renamed = renamedHereId(key)) {
+            const BaselinePlaylist *playlist = record.findPlaylist(*renamed);
+            const auto note = renamedHere(record, *renamed);
+            keep = playlist && (!note || placeOf(record, *playlist) != note->was);
+        } else if (key.starts_with(SeabassHead)) {
             const auto item = parseItemKey(key.substr(std::string_view(SeabassHead).size()));
             if (item && item->kind == ItemKey::Kind::Track) {
                 keep = record.findTrack(item->pathKey) != nullptr;
@@ -1251,7 +1256,8 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
     // The origin keys this build settles: a track's, a playlist's, an
     // entry's and the unknown lists, and the cue marks carried below. Any
     // other key under the heads is a newer build's: it goes on as it was
-    // (1.0 port review), from `next` or else from `previous`.
+    // (1.0 port review), from `next` or else from `previous`. Not the note of
+    // a rename (#562), which nextBaseline settled.
     const auto settledHere = [](const std::string &text) {
         if (!isItemOriginKey(text)) {
             return false;
@@ -1263,7 +1269,7 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
     std::erase_if(next.declined, [&](const auto &entry) { return settledHere(entry.first); });
     if (previous) {
         for (const auto &[text, state] : previous->declined) {
-            if (isItemOriginKey(text) && !settledHere(text)) {
+            if (isItemOriginKey(text) && !settledHere(text) && !renamedHereId(text)) {
                 next.declined.emplace(text, state);
             }
         }
@@ -1818,6 +1824,11 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
             break;
         case ItemKey::Kind::Playlist:
             keepPlaylist(next, previous, key.playlistId, otherItem);
+            // Where the rename did not land, it is still to be asked (#562).
+            if (const std::string note = renamedHereKey(key.playlistId);
+                recordedPlaylist(previous, key.playlistId, otherItem) && previous->declined.contains(note)) {
+                next.declined.emplace(note, previous->declined.at(note));
+            }
             break;
         case ItemKey::Kind::Member:
             keepMember(next, previous, key.playlistId, key.pathKey, otherItem);
@@ -1866,7 +1877,19 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                bool tracksMissing)
 {
     RekordboxBaseline next = baselineFrom(rekordboxNow, playlists, sequence, stickRelativeOf, pathKeyOf, gaps);
+    RekordboxBaseline exported;  // the playlists as rekordbox has them
+    exported.pdbSequence = next.pdbSequence;
+    exported.playlists = next.playlists;
     if (previous) {
+        // What Seabass renamed keeps its new name, and all that is in it is
+        // recorded there, where Engine has it (#562).
+        std::set<std::uint32_t> renamedBack;
+        for (const auto &key : applied) {
+            if (const auto item = parseItemKey(key); item && item->kind == ItemKey::Kind::Playlist) {
+                renamedBack.insert(item->playlistId);
+            }
+        }
+        nameAsHere(next, *previous, renamedBack);
         next.engineUuid = previous->engineUuid;
         for (auto &row : next.tracks) {
             const BaselineTrack *before = previous->findTrack(row.pathKey);
@@ -1998,22 +2021,12 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
             next.declined.emplace(key, hash);  // a new decline of the same key wins
         }
     }
+    carryRenameNotes(next, previous, exported);
     return next;
 }
 
 namespace
 {
-
-// A node's own title: its path below its parent's. Not cut at the last
-// "/", since a title may hold one (#327).
-std::string titleOf(const RekordboxBaseline &tree, const BaselinePlaylist &playlist)
-{
-    const BaselinePlaylist *parent = playlist.parentId ? tree.findPlaylist(playlist.parentId) : nullptr;
-    if (!parent || playlist.path.rfind(parent->path + "/", 0) != 0) {  // path-ok: below its own parent, by id
-        return playlist.path;
-    }
-    return playlist.path.substr(parent->path.size() + 1);
-}
 
 bool isBelow(const RekordboxBaseline &tree, const BaselinePlaylist &playlist, std::uint32_t folderId)
 {
@@ -2482,6 +2495,12 @@ private:
             const bool own = !was || titleOf(m_before, *was) != title || was->parentId != playlist->parentId
                 || was->folder != playlist->folder;
             BaselinePlaylist *mine = recorded(playlist->id);
+            const auto noteRename = [&] {
+                if (was && placeOf(m_before, *was) != PlaylistPlace{playlist->parentId, title}) {
+                    noteRenamedHere(m_record, playlist->id, m_after.pdbSequence, placeOf(m_before, *was),
+                                    {playlist->parentId, title});
+                }
+            };
             if (mine && !was) {
                 // The record's, which export.pdb had lost: the save put it
                 // back (#559, review MUST 3).
@@ -2489,6 +2508,7 @@ private:
             }
             const bool sameName = mine && titleOf(m_record, *mine) == title && mine->parentId == playlist->parentId;
             if (sameName && mine->folder == playlist->folder) {
+                noteRename();
                 continue;  // at most moved along with a folder
             }
             const auto path = recordPath(playlist->parentId, title);
@@ -2525,6 +2545,7 @@ private:
                             inside.path = *path + "/" + inside.path.substr(from.size());
                         }
                     }
+                    noteRename();
                 }
             }
             if (!take) {
@@ -2737,8 +2758,32 @@ bool ratingAndCommentSettled(std::optional<int> rekordboxRating, const std::stri
 AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
                            const EngineAfterSave &engine, const std::set<std::string> &held)
 {
-    const AdoptedChanges changes = Agreement(record, before, after, engine, held).run();
+    // What rekordbox had under a name of before Seabass's rename (#562) is
+    // the record's playlist, wherever the export put it: unless this save
+    // moved it there itself, or Engine has it back there too.
+    RekordboxBaseline beforeHere;
+    RekordboxBaseline afterHere;
+    std::set<std::uint32_t> others;
+    for (const auto &playlist : record.playlists) {
+        const BaselinePlaylist *theirs = after.findPlaylist(playlist.id);
+        const bool back = theirs && engine.playlists.contains(theirs->path) && !engine.playlists.contains(playlist.path);
+        if (back || !keepsNameOfBefore(before, record, playlist.id)) {
+            others.insert(playlist.id);
+        }
+    }
+    const bool renames = others.size() < record.playlists.size();
+    if (renames) {
+        beforeHere = before;
+        afterHere = after;
+        nameAsHere(beforeHere, record, others);
+        nameAsHere(afterHere, record, others);
+    }
+    AdoptedChanges changes =
+        Agreement(record, renames ? beforeHere : before, renames ? afterHere : after, engine, held).run();
     pruneItemOrigins(record);
+    if (before.pdbSequence != after.pdbSequence) {
+        followOwnSave(record, before.pdbSequence, after.pdbSequence);
+    }
     return changes;
 }
 
