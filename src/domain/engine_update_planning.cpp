@@ -6297,6 +6297,31 @@ std::string PlacesLeftOut::placeAfter(const MembershipEdit &add) const
     return after;
 }
 
+std::vector<std::size_t> inOrderOfPlaces(const std::vector<std::pair<std::string, std::string>> &adds)
+{
+    std::unordered_map<std::string, std::size_t> at;
+    for (std::size_t i = 0; i < adds.size(); ++i) {
+        at.emplace(adds[i].first, i);
+    }
+    std::vector<std::size_t> out;
+    std::vector<bool> placed(adds.size(), false);
+    for (std::size_t i = 0; i < adds.size(); ++i) {
+        // Back to the first one not placed yet, then forward again.
+        std::vector<std::size_t> chain;
+        for (std::size_t next = i; !placed[next];) {
+            placed[next] = true;
+            chain.push_back(next);
+            const auto before = at.find(adds[next].second);
+            if (before == at.end()) {
+                break;
+            }
+            next = before->second;
+        }
+        out.insert(out.end(), chain.rbegin(), chain.rend());
+    }
+    return out;
+}
+
 bool EngineUpdateProposal::empty() const
 {
     return playlistsToCreate.empty() && tracksToAdd.empty() && playlistsToRename.empty() && membership.empty()

@@ -159,6 +159,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
 #include "domain/engine_tag_planning.hpp"
+#include "domain/playlists_renamed_here.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "application/ports/beat_grid_writer.hpp"
@@ -1268,6 +1269,95 @@ void testOrderOnFirstRun(const fs::path &fixture)
     assert(controller.keptOutCount() == leftOut && !keysListed(controller).count(orderKey));
     std::cout << "case 8 (an order without a record: rekordbox's, checked; left out, counted, shown and offered "
                  "again) OK\n";
+}
+
+// 8a. An order Seabass changed and rekordbox still has as it was (#571): asked.
+//     Engine's side is remembered, and the record keeps Seabass's order with
+//     the note; rekordbox's side gives Engine rekordbox's order.
+void testOrderOfBeforeSeabass(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_order_of_before");
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                "cuesToEngine", "restoresToRekordbox"}) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    const int create = firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist"));
+    assert(create >= 0);
+    const Row createRow = rowsOf(controller)[static_cast<std::size_t>(create)];
+    const std::string path = std::get<seabass::domain::PlaylistCreate>(*createRow.edit).path;
+    const std::uint32_t id = std::get<seabass::domain::PlaylistCreate>(*createRow.edit).pdbId;
+    for (int m : rowsDependingOn(controller, createRow.header.key)) {
+        controller.setIncluded(m, true);
+    }
+    seabass::testing::stageLeavingOut(controller);
+    saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+
+    // As a reorder in Seabass and an export after it leave the stick: the
+    // first and the last track have changed places in Engine and the record.
+    const auto tracks = testing::rootPlaylistTracks(stick.db, path);
+    assert(tracks.size() >= 3);
+    const auto list = testing::sqlRows(stick.db, "SELECT id FROM Playlist WHERE parentListId = 0 AND title = '" + path + "';");
+    assert(list.size() == 1);
+    const std::string first = std::to_string(tracks.front());
+    const std::string last = std::to_string(tracks.back());
+    const std::string where = " WHERE listId = " + list[0][0] + " AND trackId = ";
+    assert(testing::sqlExec(stick.db, "UPDATE PlaylistEntity SET trackId = -1" + where + first + ";"
+                                          "UPDATE PlaylistEntity SET trackId = " + first + where + last + ";"
+                                          "UPDATE PlaylistEntity SET trackId = " + last + where + "-1;"));
+    auto record = testing::readBaseline(stick);
+    assert(record);
+    std::vector<std::string> turned;
+    for (auto &playlist : record->playlists) {
+        if (playlist.id == id) {
+            assert(playlist.members.size() == tracks.size());
+            seabass::domain::writeReorderedHere(*record, id, {record->pdbSequence, playlist.members});
+            std::swap(playlist.members.front(), playlist.members.back());
+            turned = playlist.members;
+        }
+    }
+    assert(!turned.empty());
+    const std::string orderKey = seabass::domain::orderItemKey(id);
+    const auto question = [&] {
+        int found = -1;
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            const Row &row = rowsOf(controller)[i];
+            if (row.header.key == orderKey) {
+                assert(row.section == Section::Conflicts && !row.included && found < 0 && "one question, not ticked");
+                found = static_cast<int>(i);
+            }
+        }
+        return found;
+    };
+    for (const bool rekordboxs : {false, true}) {
+        testing::plantBaseline(stick, *record);
+        analyze(controller, stick);
+        assert(controller.errorMessage().isEmpty());
+        const int asked = question();
+        assert(asked >= 0 && !controller.canStage());
+        controller.resolveConflict(asked, rekordboxs);
+        assert(controller.canStage());
+        controller.stageSelected();
+        const QVariantMap summary =
+            saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        assert(summary.value("error").toString().isEmpty());
+        assert(question() < 0 && "answered, and not asked again");
+        const auto after = testing::readBaseline(stick);
+        const auto *recorded = after ? after->findPlaylist(id) : nullptr;
+        assert(recorded);
+        const auto note = seabass::domain::reorderedHere(*after, id);
+        if (rekordboxs) {
+            assert(testing::rootPlaylistTracks(stick.db, path) == tracks && "rekordbox's order, in Engine");
+            assert(recorded->members != turned && !note);
+        } else {
+            assert(testing::rootPlaylistTracks(stick.db, path) != tracks && "Engine keeps Seabass's");
+            assert(recorded->members == turned && note && after->declined.count(orderKey) == 1);
+        }
+    }
+    std::cout << "case 8a (an order of before Seabass's: asked, either answer holds) OK\n";
 }
 
 // 8b. One row ticked and saved settles that row alone (#570): every other
@@ -6781,6 +6871,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testProposalTicksAndAnswers", [&] { testProposalTicksAndAnswers(fixture); }},
         {"testSmallSave", [&] { testSmallSave(fixture); }},
         {"testOrderOnFirstRun", [&] { testOrderOnFirstRun(fixture); }},
+        {"testOrderOfBeforeSeabass", [&] { testOrderOfBeforeSeabass(fixture); }},
         {"testUntickedIsOfferedAgain", [&] { testUntickedIsOfferedAgain(fixture); }},
         {"testDeclinedByDependency", [&] { testDeclinedByDependency(fixture); }},
         {"testMarkedIsNotDeclined", [&] { testMarkedIsNotDeclined(fixture); }},

@@ -5,7 +5,7 @@
 // #562: a playlist renamed or moved in Seabass, and then an export from
 // rekordbox, whose own collection still has it as it was. The record notes
 // where rekordbox had it, so a Sync does not take the old name for a rename
-// made in rekordbox. Through a Seabass save, exports and Syncs, each planned
+// made in rekordbox. #571: the same for the order of its tracks. Through a Seabass save, exports and Syncs, each planned
 // and recorded as the page does it, over a small model of Engine.
 
 #ifdef NDEBUG
@@ -19,6 +19,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "domain/engine_update_planning.hpp"
@@ -36,7 +38,7 @@ int failed = 0;
 void expect(bool ok, const std::string &what)
 {
     if (!ok) {
-        std::cerr << "FAIL #562: " << what << "\n";
+        std::cerr << "FAIL: " << what << "\n";
         ++failed;
     }
 }
@@ -202,9 +204,10 @@ EngineUpdateProposal planOf(const Lists &rekordbox, const Engine &engine, const 
 }
 
 // A save of Seabass's own that made `after` of `before` in both libraries. An
-// export no Sync has seen leaves the record at its own number.
+// export no Sync has seen leaves the record at its own number. `has`: what
+// Engine has after it, where that is not `after`.
 void save(RekordboxBaseline &record, const Lists &before, const Lists &after, std::uint64_t sequence,
-          bool synced = true)
+          bool synced = true, const Engine *has = nullptr)
 {
     const RekordboxBaseline was = read(before, sequence);
     const RekordboxBaseline now = read(after, sequence + 1);
@@ -214,7 +217,9 @@ void save(RekordboxBaseline &record, const Lists &before, const Lists &after, st
     }
     for (const auto &playlist : now.playlists) {
         const BaselinePlaylist *there = was.findPlaylistByPath(playlist.path);
-        engine.playlists[playlist.path] = {playlist.folder, 1, playlist.members, {}, !there || there->id != playlist.id};
+        const bool put = !there || there->id != playlist.id;
+        engine.playlists[playlist.path] = {playlist.folder, 1, has ? has->at(playlist.path).members : playlist.members, {},
+                                           put};
     }
     adoptAgreed(record, was, now, engine);
     record.pdbSequence = synced ? sequence + 1 : record.pdbSequence;
@@ -226,8 +231,9 @@ struct Written
     std::set<std::string> applied;
 };
 
-// The rows ticked by default, on Engine: as the page saves them.
-Written applyTicked(const EngineUpdateProposal &p, Engine &engine)
+// The rows ticked by default, on Engine, and rekordbox's side of the
+// questions in `answered`: as the page saves them.
+Written applyTicked(const EngineUpdateProposal &p, Engine &engine, const std::set<std::string> &answered = {})
 {
     Written out;
     out.offered.insert(p.declinedSuppressed.begin(), p.declinedSuppressed.end());
@@ -273,20 +279,41 @@ Written applyTicked(const EngineUpdateProposal &p, Engine &engine)
         expect(!engine.contains(create.path), "created twice: " + create.path);
         engine[create.path] = {create.folder, {}};
     });
-    each(p.membership, [&](const MembershipEdit &edit) {
+    std::vector<MembershipEdit> edits;
+    each(p.membership, [&](const MembershipEdit &edit) { edits.push_back(edit); });
+    for (const auto &conflict : p.conflicts) {
+        if (answered.contains(conflict.header.key)) {
+            for (const auto &edit : conflict.rekordboxChoice) {
+                edits.push_back(std::get<MembershipEdit>(edit));
+            }
+            out.applied.insert(conflict.header.key);
+        }
+    }
+    // Removes first, then the adds of a playlist each after its place; one
+    // after a track that is not there goes last, as the writer has it.
+    std::map<std::string, std::vector<MembershipEdit>> adds;
+    for (const auto &edit : edits) {
         assert(engine.contains(edit.playlistPath));
-        auto &members = engine[edit.playlistPath].members;
         if (edit.kind == MembershipEdit::Kind::Remove) {
-            std::erase(members, edit.pathKey);
+            std::erase(engine[edit.playlistPath].members, edit.pathKey);
+        } else {
+            adds[edit.playlistPath].push_back(edit);
         }
-    });
-    each(p.membership, [&](const MembershipEdit &edit) {
-        auto &members = engine[edit.playlistPath].members;
-        if (edit.kind == MembershipEdit::Kind::Add) {
-            const auto after = std::find(members.begin(), members.end(), edit.afterPathKey);
-            members.insert(after == members.end() ? members.begin() : after + 1, edit.pathKey);
+    }
+    for (const auto &[path, list] : adds) {
+        std::vector<std::pair<std::string, std::string>> places;
+        for (const auto &edit : list) {
+            places.emplace_back(edit.pathKey, edit.afterPathKey);
         }
-    });
+        auto &members = engine[path].members;
+        for (const std::size_t i : inOrderOfPlaces(places)) {
+            const auto after = std::find(members.begin(), members.end(), places[i].second);
+            members.insert(places[i].second.empty() ? members.begin()
+                               : after == members.end() ? members.end()
+                                                        : after + 1,
+                           places[i].first);
+        }
+    }
     each(p.playlistsToDelete, [&](const PlaylistDelete &del) {
         std::erase_if(engine, [&](const auto &entry) {
             return entry.first == del.path || entry.first.starts_with(del.path + "/");
@@ -296,16 +323,16 @@ Written applyTicked(const EngineUpdateProposal &p, Engine &engine)
 }
 
 // One Sync, planned, saved, recorded: with nothing answered, or the questions
-// in `kept` with Engine's side.
+// in `kept` with Engine's side and those in `theirs` with rekordbox's.
 EngineUpdateProposal sync(RekordboxBaseline &record, const Lists &rekordbox, Engine &engine, std::uint64_t sequence,
-                          const std::set<std::string> &kept = {})
+                          const std::set<std::string> &kept = {}, const std::set<std::string> &theirs = {})
 {
     const EngineUpdateProposal p = planOf(rekordbox, engine, record, sequence);
     std::map<std::string, std::set<std::string>> had;
     for (const auto &[path, node] : engine) {
         had[path].insert(node.members.begin(), node.members.end());
     }
-    Written written = applyTicked(p, engine);
+    Written written = applyTicked(p, engine, theirs);
     written.applied.insert(p.namedBack.begin(), p.namedBack.end());
     std::map<std::string, std::string> declined;
     for (const auto &conflict : p.conflicts) {
@@ -669,6 +696,200 @@ void testRenamedBackInEngine()
            "renamed in rekordbox: offered");
 }
 
+// #571. A playlist of three, turned round in Seabass.
+const std::string OrderKey = "order:12";
+using Keys = std::vector<std::string>;
+
+Lists ordered(const Keys &members)
+{
+    return {{12, 0, "Set", members}};
+}
+
+const Keys Earlier = {"a.mp3", "b.mp3", "c.mp3"};
+const Keys Turned = {"c.mp3", "b.mp3", "a.mp3"};
+
+RekordboxBaseline turned()
+{
+    RekordboxBaseline record = read(ordered(Earlier), 10);
+    save(record, ordered(Earlier), ordered(Turned), 10);
+    return record;
+}
+
+Keys notedOrder(const RekordboxBaseline &record)
+{
+    const auto note = reorderedHere(record, 12);
+    return note ? note->was : Keys();
+}
+
+// The one question, and nothing ticked beside it but `added`.
+void expectAsked(const EngineUpdateProposal &p, const std::string &what, std::size_t added = 0)
+{
+    expect(p.conflicts.size() == 1 && p.conflicts[0].header.key == OrderKey && !p.conflicts[0].header.checkedByDefault
+               && !p.conflicts[0].rekordboxChoice.empty() && !p.conflicts[0].engineSide.empty(),
+           what + ": one question about the order");
+    expect(p.membership.size() == added, what + ": " + std::to_string(p.membership.size()) + " rows beside it");
+}
+
+void testTheOrderNote()
+{
+    RekordboxBaseline record = turned();
+    expect(notedOrder(record) == Earlier && record.findPlaylist(12)->members == Turned, "an order changed is noted");
+    for (const auto &[key, text] : record.declined) {
+        expect(!text.empty() && !parseItemKey(key) && isItemOriginKey(key), "an older Seabass finds no answer in " + key);
+    }
+    // Again, and then a save that leaves it: still what rekordbox has.
+    const Keys again = {"b.mp3", "c.mp3", "a.mp3"};
+    save(record, ordered(Turned), ordered(again), 11);
+    save(record, ordered(again), ordered(again), 12);
+    expect(notedOrder(record) == Earlier, "changed twice, the first order");
+    save(record, ordered(again), ordered(Earlier), 13);
+    expect(record.declined.empty(), "put back as it was: nothing to note");
+
+    // Tracks put in or taken out are no other order.
+    record = read(ordered(Earlier), 10);
+    save(record, ordered(Earlier), ordered({"a.mp3", "d.mp3", "c.mp3"}), 10);
+    expect(notedOrder(record).empty(), "a track put in is no other order");
+
+    // Over the earlier order an export brought back.
+    record = turned();
+    const Engine engine = engineOf(ordered(Turned));
+    save(record, ordered(Earlier), ordered(Earlier), 20, true, &engine);
+    expect(notedOrder(record) == Earlier && record.findPlaylist(12)->members == Turned, "a save over the export leaves it");
+    // An order the save did not make, in both by now, is rekordbox's.
+    const Keys third = {"b.mp3", "a.mp3", "c.mp3"};
+    save(record, ordered(third), ordered(third), 30);
+    expect(notedOrder(record).empty() && record.findPlaylist(12)->members == third, "an order rekordbox made ends it");
+
+    // Over a third order that no Sync has seen, that one is rekordbox's.
+    record = turned();
+    save(record, ordered(third), ordered({"a.mp3", "c.mp3", "b.mp3"}), 20);
+    expect(notedOrder(record) == third, "noted is the order rekordbox had last");
+
+    // The playlist gone, the note is.
+    record = turned();
+    save(record, ordered(Turned), {}, 11);
+    expect(record.declined.empty(), "gone with its playlist");
+}
+
+void testTheOrderQuestion()
+{
+    // Left open: asked at every Sync, and nothing written.
+    RekordboxBaseline record = turned();
+    Engine engine = engineOf(ordered(Turned));
+    sync(record, ordered(Turned), engine, 11);
+    expect(notedOrder(record) == Earlier, "what Seabass wrote is no word from rekordbox");
+    for (const std::uint64_t sequence : {20, 21}) {
+        expectAsked(sync(record, ordered(Earlier), engine, sequence), "left open");
+        expect(engine["Set"].members == Turned && record.findPlaylist(12)->members == Turned
+                   && notedOrder(record) == Earlier,
+               "left open: Engine and the record keep theirs");
+    }
+
+    // Engine's: not asked again, also after a track added in rekordbox or
+    // another change in Seabass.
+    sync(record, ordered(Earlier), engine, 22, {OrderKey});
+    expect(rowsOf(planOf(ordered(Earlier), engine, record, 23)) == 0, "Engine's order kept: not asked again");
+    const Keys more = {"a.mp3", "d.mp3", "b.mp3", "c.mp3"};
+    const auto added = sync(record, ordered(more), engine, 24);
+    expect(added.conflicts.empty() && added.membership.size() == 1, "kept, and a track added: only that one");
+    expect(engine["Set"].members == Keys({"c.mp3", "b.mp3", "a.mp3", "d.mp3"}), "it goes after the one before it");
+    expect(rowsOf(planOf(ordered(more), engine, record, 25)) == 0, "and then nothing is left");
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    sync(record, ordered(Earlier), engine, 20, {OrderKey});
+    const Keys again = {"b.mp3", "c.mp3", "a.mp3"};
+    save(record, ordered(Earlier), ordered(again), 20);
+    expect(rowsOf(planOf(ordered(Earlier), engineOf(ordered(again)), record, 30)) == 0,
+           "kept, and changed again in Seabass: not asked again");
+
+    // rekordbox's: Engine has it, and the note has done its work.
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    sync(record, ordered(Earlier), engine, 20, {}, {OrderKey});
+    expect(engine["Set"].members == Earlier && record.findPlaylist(12)->members == Earlier && notedOrder(record).empty(),
+           "rekordbox's order taken");
+    expect(rowsOf(planOf(ordered(Earlier), engine, record, 21)) == 0, "and nothing is left");
+
+    // Its answer in the record, and the save stopped before Engine had it.
+    record = turned();
+    const Export from = exportOf(ordered(Earlier));
+    const std::set<std::string> key{OrderKey};
+    RekordboxBaseline next =
+        nextBaseline(&record, from.tracks, from.playlists, 20, key, key, {}, relativeOf, keyOf);
+    expect(next.findPlaylist(12)->members == Earlier && notedOrder(next).empty(), "taken, in the record");
+    keepPreviousItems(next, &record, key);
+    expect(next.findPlaylist(12)->members == Turned && notedOrder(next) == Earlier, "not landed: as it was, with the note");
+
+    // Exported, turned round here and saved again before any Sync.
+    record = read(ordered(Earlier), 10);
+    save(record, ordered(Earlier), ordered(Turned), 20, false);
+    save(record, ordered(Turned), ordered(Turned), 21, false);
+    engine = engineOf(ordered(Turned));
+    sync(record, ordered(Turned), engine, 22);
+    expect(notedOrder(record) == Earlier, "changed between an export and its Sync");
+
+    // The player has yet another: rekordbox's is still the earlier one.
+    record = turned();
+    expectAsked(planOf(ordered(Earlier), engineOf(ordered(again)), record, 20), "changed on the player too");
+}
+
+void testTheOrderAndRekordboxsChanges()
+{
+    // A track added in rekordbox goes in, and does not answer the question.
+    const Keys more = {"a.mp3", "d.mp3", "b.mp3", "c.mp3"};
+    RekordboxBaseline record = turned();
+    Engine engine = engineOf(ordered(Turned));
+    expectAsked(sync(record, ordered(more), engine, 20), "a track added", 1);
+    expect(engine["Set"].members == Keys({"c.mp3", "b.mp3", "a.mp3", "d.mp3"}), "the added track is in, the order stays");
+    expectAsked(planOf(ordered(more), engine, record, 21), "the added track in");
+    // Both at once: just as rekordbox has it.
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    sync(record, ordered(more), engine, 20, {}, {OrderKey});
+    expect(engine["Set"].members == more && notedOrder(record).empty(), "added, with rekordbox's order");
+
+    // One taken out in rekordbox, the others as before.
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    expectAsked(sync(record, ordered({"a.mp3", "c.mp3"}), engine, 20), "a track taken out", 1);
+    expect(engine["Set"].members == Keys({"c.mp3", "a.mp3"}), "the track is out, the order stays");
+
+    // A third order is a change made in rekordbox, as ever; also after the
+    // answer to keep Engine's.
+    const Keys third = {"b.mp3", "a.mp3", "c.mp3"};
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    const auto p = sync(record, ordered(third), engine, 20);
+    expect(p.conflicts.empty() && engine["Set"].members == third && notedOrder(record).empty(), "a third order is taken");
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    sync(record, ordered(Earlier), engine, 20, {OrderKey});
+    const auto later = sync(record, ordered(third), engine, 30);
+    expect(later.conflicts.empty() && !later.membership.empty() && engine["Set"].members == third,
+           "kept, and then a third order: taken");
+
+    // rekordbox has Seabass's order by now, in an export of its own.
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    sync(record, ordered(Turned), engine, 20);
+    expect(notedOrder(record).empty(), "one order in both");
+
+    // Renamed as well: asked about the order alone.
+    record = turned();
+    Lists renamed = ordered(Turned);
+    renamed[0].title = "Night";
+    save(record, ordered(Turned), renamed, 11);
+    expectAsked(planOf(ordered(Earlier), engineOf(renamed), record, 20), "renamed too");
+}
+
+void testPlaces()
+{
+    using Places = std::vector<std::pair<std::string, std::string>>;
+    expect(inOrderOfPlaces(Places{{"d", "a"}, {"a", ""}, {"b", "d"}, {"c", "b"}}) == std::vector<std::size_t>({1, 0, 2, 3}),
+           "each after the one it goes behind");
+    expect(inOrderOfPlaces(Places{{"a", "b"}, {"b", "a"}}).size() == 2, "two that name each other end too");
+}
+
 }  // namespace
 
 int main()
@@ -684,6 +905,10 @@ int main()
     testRenamedBackInEngine();
     testRenamedBeforeTheSync();
     testStoppedSave();
+    testTheOrderNote();
+    testTheOrderQuestion();
+    testTheOrderAndRekordboxsChanges();
+    testPlaces();
     assert(failed == 0);
     std::cout << "playlists_renamed_here OK\n";
     return 0;

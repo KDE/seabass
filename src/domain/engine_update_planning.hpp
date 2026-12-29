@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -387,6 +389,12 @@ private:
     std::map<Member, std::string> m_after;
     std::set<Member> m_kept;
 };
+
+// `adds`, each a path key and the one it goes after, by their numbers: each
+// after the one it names, and otherwise as given. An answer's moves and the
+// tracks rekordbox added beside them come from two rows, and one written
+// before the track it goes after would go last.
+std::vector<std::size_t> inOrderOfPlaces(const std::vector<std::pair<std::string, std::string>> &adds);
 
 // A rating, a comment or a genre, either direction. Toward rekordbox only
 // as a restore (ExportDropped), and only ratings: export.pdb has no room

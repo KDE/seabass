@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "domain/rekordbox_baseline.hpp"
 
@@ -57,7 +58,8 @@ std::optional<RenamedHere> renamedHere(const RekordboxBaseline &record, std::uin
 // where that older place is `is`.
 void noteRenamedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t pdbSequence, const PlaylistPlace &was,
                      const PlaylistPlace &is);
-// The save left export.pdb at `after`: the notes written at `before` go along.
+// The save left export.pdb at `after`: the notes written at `before` go
+// along, those of an order below too.
 void followOwnSave(RekordboxBaseline &record, std::uint64_t before, std::uint64_t after);
 
 // Whether rekordbox (`tree`, its export in the record's shape) has `id` just
@@ -79,5 +81,43 @@ std::set<std::uint32_t> nameAsHere(RekordboxBaseline &rekordbox, const Rekordbox
 // export.pdb is still as Seabass left it. Gone too where rekordbox has a
 // third name. The answer to keep the new name goes along with its note.
 void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
+
+// The same for the order of a playlist's tracks (#571): Seabass changed it,
+// and rekordbox's next export has the earlier one again, which is no change
+// made in rekordbox. The note has that earlier order, so a third one is:
+//
+//   seabass:order:<id>    "<export number> <pathKey>\n<pathKey>\n..."
+//
+// Older builds do with it what they do with a rename's.
+struct ReorderedHere
+{
+    std::uint64_t pdbSequence = 0;
+    std::vector<std::string> was;
+};
+std::string reorderedHereKey(std::uint32_t id);
+std::optional<std::uint32_t> reorderedHereId(const std::string &key);
+std::optional<ReorderedHere> reorderedHere(const RekordboxBaseline &record, std::uint32_t id);
+void writeReorderedHere(RekordboxBaseline &record, std::uint32_t id, const ReorderedHere &note);
+// The state the question about it is answered for: the earlier order, so a
+// track added in rekordbox does not ask again.
+std::string reorderedHereState(const ReorderedHere &note);
+
+// Whether the tracks two lists share, each where it is first, are in one
+// order.
+bool sameOrder(const std::vector<std::string> &a, const std::vector<std::string> &b);
+
+// After a save: export.pdb had `id`'s tracks as `before` and has them as
+// `after`; the record had `recorded` and has what it took. The save's own
+// change is noted, with the order `before` unless that is still Seabass's
+// and an older one is noted. An order taken that the save did not make is
+// rekordbox's: nothing left to note.
+void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t pdbSequence,
+                       const std::vector<std::string> &before, const std::vector<std::string> &after,
+                       const std::vector<std::string> &recorded);
+// As carryRenameNotes.
+void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
+
+// Whether a declined entry's key is one of these notes.
+bool isNoteOfBefore(const std::string &key);
 
 }  // namespace seabass::domain
