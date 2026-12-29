@@ -15,6 +15,7 @@
 
 #include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_section_texts.hpp"
 #include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
@@ -836,61 +837,179 @@ int main()
         std::cout << "case 13c (the orphan sweep scrubs the orphan and nothing already scrubbed) OK\n";
     }
 
-    // A PPTH section whose len_header is nonsense must be left alone,
-    // not indexed with it.
+    // An analysis file with a wrong length in its path section or in its cue
+    // comments (#613): the text is in it, but not where the lengths say, so it
+    // can't be replaced for certain. The file stays out of the export and is on
+    // the list, and nothing of the text is in either. The names are single
+    // words, which the sweep for readable text does not take for one.
     //
-    // obfuscatePathSection() guarded with `lenHeader + lenPath >
-    // sectionBytes.size()`, and both are uint32_t, so the sum wraps:
-    // len_header = 0xFFFFFFF8 with len_path = 0x10 adds to 8 and passes
-    // a check meant to stop exactly this. The indexing that follows is
-    // unchecked operator[] about 4 GB past the buffer -- a heap write
-    // outside any catch. AnlzFile::readRaw() validates section framing
-    // but never a section's own len_header, so such a section can come
-    // off a stick.
-    //
-    // Without the fix this is undefined behaviour: the run may crash
-    // rather than reach the assertion. A crash here IS the failure.
+    // The first is also the one that crashed once: len_header 0xFFFFFFF8 and
+    // len_path 0x10 add up to 8 in 32 bits. A crash here IS the failure.
     {
-        const fs::path root2 = root / "hostile-ppth";
-        const fs::path src = root2 / "source";
-        const fs::path dst = root2 / "dest";
-        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
-
-        std::string ppth(4, '\0');
-        const uint32_t fourcc = static_cast<uint32_t>(Anlz::SECTION_TAGS_PATH);
-        ppth[0] = static_cast<char>((fourcc >> 24) & 0xFF);
-        ppth[1] = static_cast<char>((fourcc >> 16) & 0xFF);
-        ppth[2] = static_cast<char>((fourcc >> 8) & 0xFF);
-        ppth[3] = static_cast<char>(fourcc & 0xFF);
-        // Written by hand: two appendU32BE overloads are visible here.
-        auto be32 = [&ppth](uint32_t v) {
-            ppth.push_back(static_cast<char>((v >> 24) & 0xFF));
-            ppth.push_back(static_cast<char>((v >> 16) & 0xFF));
-            ppth.push_back(static_cast<char>((v >> 8) & 0xFF));
-            ppth.push_back(static_cast<char>(v & 0xFF));
+        const std::string inPath = "/Contents/Velding/Harbour/Glasstides.mp3";
+        const auto utf16Be = [](const std::string &text) {
+            std::string out;
+            for (const char c : text) {
+                out.push_back('\0');
+                out.push_back(c);
+            }
+            return out;
         };
-        be32(0xFFFFFFF8u);  // len_header: the wrap
-        be32(28u);          // len_tag, so the framing itself is sane
-        be32(0x10u);        // len_path: 0xFFFFFFF8 + 0x10 wraps to 8
-        ppth += std::string(12, 'p');
+        const std::string pathText = utf16Be(inPath) + std::string(2, '\0');
+        const auto exact = static_cast<uint32_t>(pathText.size());
+        const auto path = [&](uint32_t lenHeader, uint32_t lenPath, const std::string &text) {
+            std::string body(4, '\0');
+            writeU32BE(body, 0, lenPath);
+            AnlzRawSection section = makeSectionWithBody(Anlz::SECTION_TAGS_PATH, body + text);
+            writeU32BE(section.rawBytes, 4, lenHeader);
+            return section;
+        };
+        // One cue with the comment "Glasstides", one field of it changed:
+        // counted from the section's start, where the entry is at 20.
+        const auto comment = [&](std::size_t field, uint32_t value, std::size_t more = 0) {
+            AnlzRawSection section = makeCueExtendedSectionWithComment("Glasstides");
+            section.rawBytes += std::string(more, '\0');
+            writeU32BE(section.rawBytes, 8, static_cast<uint32_t>(section.rawBytes.size()));
+            writeU32BE(section.rawBytes, 20 + 8, static_cast<uint32_t>(section.rawBytes.size() - 20));
+            if (field != 0) {
+                writeU32BE(section.rawBytes, field, value);
+            }
+            return section;
+        };
+        constexpr std::size_t EntryLength = 20 + 8;
+        constexpr std::size_t CommentLength = 20 + 40;
+        AnlzRawSection noCues = makeCueExtendedSectionWithComment("Glasstides");
+        noCues.rawBytes[17] = 0;
 
-        AnlzFile file = blankAnlzFile();
-        file.sections.push_back(AnlzRawSection{fourcc, ppth});
-        const fs::path anlz = src / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT";
-        fs::create_directories(anlz.parent_path());
-        file.writeRaw(seabass::pathToUtf8(anlz));
+        struct Damaged
+        {
+            const char *what;
+            AnlzRawSection section;
+        };
+        const std::vector<Damaged> damaged{
+            {"len_header 0xFFFFFFF8, and the sum wraps", path(0xFFFFFFF8u, 0x10u, pathText)},
+            {"len_header behind the start of the path", path(40, exact - 24, pathText)},
+            {"len_path 0xFFFFFFF0", path(16, 0xFFFFFFF0u, pathText)},
+            {"len_path 32, the rest of the path behind it", path(16, 32, pathText)},
+            {"len_path 0 with a path behind it", path(16, 0, pathText)},
+            {"len_path odd", path(16, exact + 1, pathText + "s")},
+            {"a cue entry of length 0", comment(EntryLength, 0)},
+            {"a cue entry longer than the section", comment(EntryLength, 0xFFFFFFF0u)},
+            {"a cue entry that ends in its comment", comment(EntryLength, 50)},
+            {"a comment longer than its entry", comment(CommentLength, 0xFFFFFFF0u)},
+            {"a comment longer than it says", comment(CommentLength, 4, 44)},
+            {"a comment of an odd length", comment(CommentLength, 21)},
+            {"a cue the section does not count", noCues},
+        };
+        const std::vector<std::string> traces{utf16Be("Glasstides"), utf16Be("Harbour"), utf16Be("tides"), "Glasstides",
+                                              "Harbour", "Velding", "tides"};
+        const std::string relative = "USBANLZ/P001/00000001/ANLZ0000.DAT";
+        const std::string wholeOne = "USBANLZ/P001/00000002/ANLZ0000.DAT";
+        const auto runWith = [&](const AnlzRawSection &section, const std::string &name) {
+            const fs::path src = root / ("lengths-" + name) / "source";
+            const fs::path dst = root / ("lengths-" + name) / "dest";
+            writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+            AnlzFile file = blankAnlzFile();
+            file.sections.push_back(section);
+            fs::create_directories((src / relative).parent_path());
+            file.writeRaw(seabass::pathToUtf8(src / relative));
+            AnlzFile whole = blankAnlzFile();
+            whole.sections.push_back(path(16, exact, pathText));
+            whole.sections.push_back(comment(0, 0, 44));
+            fs::create_directories((src / wholeOne).parent_path());
+            whole.writeRaw(seabass::pathToUtf8(src / wholeOne));
+            auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+            assert(result.errorMessage.empty() && "one damaged file does not stop the export");
+            assert(result.unremovedUnanonymizableFiles.empty());
+            assert(fs::is_regular_file(dst / wholeOne) && "the undamaged file is exported");
+            for (const auto &entry : fs::recursive_directory_iterator(dst)) {
+                if (!entry.is_regular_file()) {
+                    continue;
+                }
+                std::ifstream in(entry.path(), std::ios::binary);
+                const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                for (const std::string &trace : traces) {
+                    if (bytes.find(trace) != std::string::npos) {
+                        std::cerr << name << ": a made-up name is still in " << entry.path().filename() << "\n";
+                        assert(false && "nothing of the text may be in the export");
+                    }
+                }
+            }
+            return std::make_pair(result.removedUnanonymizableFiles, fs::exists(dst / relative));
+        };
+        int number = 0;
+        for (const Damaged &one : damaged) {
+            std::cout << "  " << one.what << "\n";
+            const auto [dropped, there] = runWith(one.section, std::to_string(++number));
+            assert(!there && "the damaged file stays out");
+            assert(dropped.size() == 1);
+            std::string line = dropped.front();
+            std::replace(line.begin(), line.end(), '\\', '/');
+            assert(line.find(relative) != std::string::npos && line.find("do not add up") != std::string::npos);
+            for (const std::string &trace : traces) {
+                assert(line.find(trace) == std::string::npos && "the list says which file, not what was in it");
+            }
+        }
+        // The same sections undamaged go through, so it is the length that counts.
+        for (const AnlzRawSection &section : {path(16, exact, pathText), comment(0, 0), comment(0, 0, 4), comment(0, 0, 44)}) {
+            const auto [dropped, there] = runWith(section, std::to_string(++number));
+            assert(there && dropped.empty());
+        }
+        std::cout << "case 14 (an analysis file whose path or cue comments don't add up is dropped and named) OK\n";
+    }
 
-        auto hostile = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
-        assert(hostile.errorMessage.empty() && "a malformed section must not fail the whole export");
-
-        // Left exactly as it was: refused, not partly rewritten.
-        const fs::path out = dst / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT";
-        assert(fs::is_regular_file(out));
-        std::ifstream in(out, std::ios::binary);
-        const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        assert(after.find(std::string(12, 'p')) != std::string::npos
-               && "the malformed section's bytes must be untouched");
-        std::cout << "case 14 (a PPTH whose len_header wraps is refused, not indexed) OK\n";
+    // And no whole file is dropped by that: every analysis file in
+    // tests/fixtures passes, and two libraries of them go through complete.
+    {
+        const fs::path fixtures = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures";
+        const auto isAnalysis = [](const fs::path &file) {
+            const std::string name = seabass::pathToUtf8(file.filename());
+            return name == "ANLZ0000.DAT" || name == "ANLZ0000.EXT" || name == "ANLZ0000.2EX";
+        };
+        int paths = 0;
+        int cueSections = 0;
+        std::size_t comments = 0;
+        int refused = 0;
+        for (const auto &entry : fs::recursive_directory_iterator(fixtures)) {
+            if (!entry.is_regular_file() || !isAnalysis(entry.path())) {
+                continue;
+            }
+            for (const auto &section : AnlzFile::readRaw(seabass::pathToUtf8(entry.path())).sections) {
+                bool fits = true;
+                if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_PATH)) {
+                    ++paths;
+                    fits = pathTextOf(section.rawBytes).has_value();
+                } else if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2)) {
+                    ++cueSections;
+                    const auto texts = cueCommentTextsOf(section.rawBytes);
+                    fits = texts.has_value();
+                    comments += texts ? texts->size() : 0;
+                }
+                if (!fits) {
+                    ++refused;
+                    std::cerr << "refused: " << fs::relative(entry.path(), fixtures) << "\n";
+                }
+            }
+        }
+        assert(refused == 0);
+        assert(paths > 1000 && cueSections > 1000 && comments > 50);
+        for (const char *library : {"anonymized_library", "one_stick_two_catalogs"}) {
+            const fs::path src = fixtures / library / "rekordbox";
+            const fs::path dst = root / (std::string("whole-") + library);
+            const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+            assert(result.errorMessage.empty());
+            int files = 0;
+            for (const auto &entry : fs::recursive_directory_iterator(src / "USBANLZ")) {
+                if (entry.is_regular_file() && isAnalysis(entry.path())) {
+                    ++files;
+                    assert(fs::is_regular_file(dst / "USBANLZ" / fs::relative(entry.path(), src / "USBANLZ")));
+                }
+            }
+            assert(files > 0);
+            std::cout << "  " << library << ": all " << files << " analysis files exported\n";
+        }
+        std::cout << "case 14b (whole analysis files are never dropped: " << paths << " paths, " << cueSections
+                  << " cue lists with " << comments << " comments) OK\n";
     }
 
     // A colour renamed in rekordbox and a word typed as a key are the

@@ -27,6 +27,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_section_texts.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/little_endian.hpp"
@@ -76,45 +77,19 @@ bool isPrefixOf(const std::string &candidate, const std::string &whole)
     return candidate.size() <= whole.size() && whole.compare(0, candidate.size(), candidate) == 0;
 }
 
-std::string readAnlzPath(const std::string &sectionBytes)
+// The path in a PPTH section, or nothing when its lengths do not add up:
+// then a path may be in it all the same (#613).
+std::optional<std::string> readAnlzPath(const std::string &sectionBytes)
 {
-    // Same framing the scrubber uses: length of this section's header at
-    // +4, length of the path at +12, UTF-16BE text at +lenHeader.
-    constexpr size_t LenHeaderOffset = 4;
-    constexpr size_t LenPathOffset = 12;
-    if (sectionBytes.size() < LenPathOffset + 4) {
-        return {};
+    const std::optional<rekordbox::AnlzTextSpan> span = rekordbox::pathTextOf(sectionBytes);
+    if (!span) {
+        return std::nullopt;
     }
-    auto readU32BE = [&sectionBytes](size_t at) {
-        return (static_cast<uint32_t>(static_cast<unsigned char>(sectionBytes[at])) << 24)
-            | (static_cast<uint32_t>(static_cast<unsigned char>(sectionBytes[at + 1])) << 16)
-            | (static_cast<uint32_t>(static_cast<unsigned char>(sectionBytes[at + 2])) << 8)
-            | static_cast<uint32_t>(static_cast<unsigned char>(sectionBytes[at + 3]));
-    };
-    const uint32_t lenHeader = readU32BE(LenHeaderOffset);
-    const uint32_t lenPath = readU32BE(LenPathOffset);
-    // Widened before adding, and the end checked rather than the sum.
-    // Both are uint32_t, so `lenHeader + lenPath` wraps in 32 bits: a
-    // section claiming len_header = 0xFFFFFFF8 and len_path = 0x10 sums
-    // to 8 and sails past a size check. AnlzFile::readRaw() validates
-    // section framing but never a section's own len_header, so that
-    // section can come off a stick -- and the indexing below is
-    // unchecked operator[], about 4 GB past the buffer. A heap write no
-    // enclosing catch can catch.
-    const std::size_t pathStart = lenHeader;
-    const std::size_t pathEnd = pathStart + static_cast<std::size_t>(lenPath);
-    if (lenPath < 4 || pathStart > sectionBytes.size() || pathEnd > sectionBytes.size()) {
-        return {};
-    }
-    const size_t units = lenPath / 2 - 1;
     std::string path;
-    for (size_t u = 0; u < units; ++u) {
-        path.push_back(sectionBytes[lenHeader + u * 2 + 1]);
+    for (size_t at = span->offset; at + 2 < span->offset + span->bytes; at += 2) {
+        path.push_back(sectionBytes[at + 1]);
     }
-    while (!path.empty() && (path.back() == ' ' || path.back() == '\0')) {
-        path.pop_back();
-    }
-    return path;
+    return trimPadding(path);
 }
 
 bool isAnalysisFile(const fs::path &path)
@@ -530,10 +505,21 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             try {
                 auto file = rekordbox::AnlzFile::readRaw(pathToUtf8(entry.path()));
                 for (const auto &section : file.sections) {
+                    if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2)
+                        && !rekordbox::cueCommentTextsOf(section.rawBytes)) {
+                        fail("analysis file whose cue comments cannot be read, so they were never checked: "
+                             + shownPath(entry.path()));
+                    }
                     if (section.fourcc != static_cast<uint32_t>(Anlz::SECTION_TAGS_PATH)) {
                         continue;
                     }
-                    const std::string path = readAnlzPath(section.rawBytes);
+                    const std::optional<std::string> read = readAnlzPath(section.rawBytes);
+                    if (!read) {
+                        fail("analysis file whose path section cannot be read, so the path in it was never checked: "
+                             + shownPath(entry.path()));
+                        continue;
+                    }
+                    const std::string &path = *read;
                     if (path.empty()) {
                         continue;
                     }

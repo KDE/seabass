@@ -685,6 +685,72 @@ int main(int argc, char **argv)
         std::cout << "case 13 (a path whose bytes cannot be read says so) OK\n";
     }
 
+    // An analysis file whose path section or cue comments can't be read is
+    // refused, not passed over (#613): put into the finished export, past the
+    // anonymizer. The names are single words, which the byte sweep lets
+    // through, so this refusal is the only one.
+    {
+        const auto be32 = [](std::uint32_t v) {
+            std::string out;
+            for (int shift = 24; shift >= 0; shift -= 8) {
+                out.push_back(static_cast<char>((v >> shift) & 0xFF));
+            }
+            return out;
+        };
+        const auto wide = [](const std::string &text) {
+            std::string out;
+            for (const char c : text) {
+                out.push_back('\0');
+                out.push_back(c);
+            }
+            return out + std::string(2, '\0');
+        };
+        const auto fileWith = [&](const std::string &tag, std::uint32_t lenHeader, const std::string &body) {
+            const std::string section =
+                tag + be32(lenHeader) + be32(static_cast<std::uint32_t>(12 + body.size())) + body;
+            return "PMAI" + be32(12) + be32(static_cast<std::uint32_t>(12 + section.size())) + section;
+        };
+        const auto pathFile = [&](std::uint32_t lenPath, const std::string &path) {
+            return fileWith("PPTH", 16, be32(lenPath) + wide(path));
+        };
+        // One cue: entry length and comment length as given.
+        const auto cueFile = [&](std::uint32_t lenEntry, std::uint32_t lenComment, const std::string &comment) {
+            return fileWith("PCO2", 20, be32(1) + std::string("\0\1\0\0", 4) + "PCP2" + be32(16) + be32(lenEntry)
+                                + std::string(28, '\0') + be32(lenComment) + wide(comment));
+        };
+        const fs::path folder = copy / "rekordbox" / "USBANLZ" / "P0FF" / "0000FFFF";
+        const fs::path planted = folder / "ANLZ0000.DAT";
+        fs::create_directories(folder);
+        const auto problemsWith = [&](const std::string &bytes) {
+            {
+                std::ofstream out(planted, std::ios::binary | std::ios::trunc);
+                out << bytes;
+            }
+            const auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+            assert(!v.ok);
+            for (const std::string &name : {"Velding", "Harbour", "Glasstides"}) {
+                assert(!mentions(v.problems, name) && "the report does not repeat the name");
+            }
+            return beyondKnownBaseline(v.problems);
+        };
+        const std::string path = "/Contents/Velding/Harbour/Glasstides.mp3";
+        const std::string pathProblem = "path section cannot be read";
+        const std::string cueProblem = "cue comments cannot be read";
+        for (const std::uint32_t lenPath : {0xFFFFFFF0u, 32u, 0u}) {
+            const auto problems = problemsWith(pathFile(lenPath, path));
+            assert(problems.size() == 1 && mentions(problems, pathProblem) && mentions(problems, "ANLZ0000.DAT"));
+        }
+        for (const auto &[lenEntry, lenComment] : {std::pair{0u, 22u}, std::pair{66u, 0xFFFFFFF0u}, std::pair{50u, 22u}}) {
+            const auto problems = problemsWith(cueFile(lenEntry, lenComment, "Glasstides"));
+            assert(problems.size() == 1 && mentions(problems, cueProblem) && mentions(problems, "ANLZ0000.DAT"));
+        }
+        // Whole ones pass.
+        assert(problemsWith(pathFile(42, "/Contents/a1b2c3.mp3")).empty());
+        assert(problemsWith(cueFile(56, 12, "Cue 1")).empty());
+        fs::remove_all(copy / "rekordbox" / "USBANLZ" / "P0FF");
+        std::cout << "case 13b (an analysis file whose path or cue comments can't be read is refused) OK\n";
+    }
+
     fs::remove_all(root, ec);
     // Said in the last line rather than left to whoever scrolls up: a
     // run that skipped the two cases proving the central claim is not
