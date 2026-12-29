@@ -7,10 +7,10 @@
 #
 # Regenerates tests/fixtures/anonymized_library from a real USB stick.
 #
-# The committed fixture was exported by Seabass 0.6, before the anonymizer
-# compacted what it scrubbed, and still holds real data that no reader can
-# see. Replacing it needs the originating hardware, which is why this is a
-# script you run with a stick plugged in rather than part of the suite.
+# The committed fixture was exported by Seabass 0.6 and cleaned afterwards by
+# tools/clean-library-fixtures.py. Replacing it needs the originating
+# hardware, which is why this is a script you run with a stick plugged in
+# rather than part of the suite.
 #
 # It writes nothing to the stick. It mounts it read-only if it has to
 # mount it at all, and every write goes to a scratch directory.
