@@ -300,7 +300,7 @@ RekordboxBaseline rekeyed(RekordboxBaseline record,
         std::erase_if(playlist.members, [](const std::string &member) { return member.empty(); });
     }
     for (const auto &[text, state] : record.declined) {
-        if (isItemOriginKey(text)) {
+        if (isItemOriginKey(text) || leftOpenItem(text)) {
             rekeyOrigin(declined, text, state, keyNow, keysNow);
             continue;
         }
@@ -540,6 +540,7 @@ namespace
 
 constexpr std::string_view SeabassHead = "seabass:";
 constexpr std::string_view UnknownHead = "seabass-unknown:";
+constexpr std::string_view OpenHead = "open:";
 constexpr std::string_view UnknownTrackMark = "unknown";
 constexpr std::string_view UnknownPlaylistLine = "playlist";
 constexpr std::string_view UnknownEntriesLine = "entries";
@@ -651,7 +652,8 @@ void pruneItemOrigins(RekordboxBaseline &record)
     }
 }
 
-// rekeyed's part for one origin entry (#559): the item it names, under the
+// rekeyed's part for one origin entry (#559) or one mark of something left
+// open (#570), which each key of several gets: the item it names, under the
 // key its track has now. A key that is now several gives each of them a
 // track's or an entry's origin, as which of them Seabass added is not
 // known and either way the planner asks; a cue's mark, which would tick a
@@ -668,7 +670,9 @@ void rekeyOrigin(std::map<std::string, std::string> &out, const std::string &tex
         return it == keysNow.end() ? std::vector<std::string>{}
                                    : std::vector<std::string>(it->second.begin(), it->second.end());
     };
-    const std::string_view head = text.starts_with(SeabassHead) ? SeabassHead : UnknownHead;
+    const std::string_view head = text.starts_with(SeabassHead) ? SeabassHead
+        : text.starts_with(OpenHead)                            ? OpenHead
+                                                                : UnknownHead;
     auto item = parseItemKey(text.substr(head.size()));
     if (item && head == UnknownHead && item->kind == ItemKey::Kind::Playlist) {
         UnknownOfPlaylist unknown = parseUnknownOfPlaylist(state);
@@ -689,7 +693,7 @@ void rekeyOrigin(std::map<std::string, std::string> &out, const std::string &tex
         return;
     }
     const std::vector<std::string> keys = keysOf(item->pathKey);
-    if (keys.size() > 1 && !structureKind(item->kind)) {
+    if (keys.size() > 1 && head != OpenHead && !structureKind(item->kind)) {
         return;
     }
     for (const std::string &own : keys) {
@@ -708,6 +712,52 @@ std::string seabassMarkKey(const std::string &itemKey)
 bool isItemOriginKey(const std::string &key)
 {
     return key.starts_with(SeabassHead) || key.starts_with(UnknownHead);
+}
+
+std::string leftOpenKey(const std::string &itemKey)
+{
+    return std::string(OpenHead) + itemKey;
+}
+
+std::optional<std::string> leftOpenItem(const std::string &key)
+{
+    if (!key.starts_with(OpenHead)) {
+        return std::nullopt;
+    }
+    return key.substr(OpenHead.size());
+}
+
+bool isLeftOpen(const RekordboxBaseline &record, const std::string &itemKey)
+{
+    return record.declined.contains(leftOpenKey(itemKey));
+}
+
+void markLeftOpen(RekordboxBaseline &record, const std::string &itemKey)
+{
+    record.declined[leftOpenKey(itemKey)] = LeftOpenMark;
+}
+
+void settleLeftOpen(RekordboxBaseline &next, const RekordboxBaseline *previous, const std::set<std::string> &asked,
+                    const std::set<std::string> &applied, const std::map<std::string, std::string> &declined,
+                    const std::vector<std::string> &settled)
+{
+    std::set<std::string> open = asked;
+    if (previous) {
+        for (const auto &entry : previous->declined) {
+            if (auto item = leftOpenItem(entry.first)) {
+                open.insert(std::move(*item));
+            }
+        }
+    }
+    for (const auto &key : settled) {
+        open.erase(key);
+    }
+    std::erase_if(next.declined, [](const auto &entry) { return leftOpenItem(entry.first).has_value(); });
+    for (const auto &key : open) {
+        if (!applied.contains(key) && !declined.contains(key)) {
+            markLeftOpen(next, key);
+        }
+    }
 }
 
 const ItemOrigins::Line &ItemOrigins::lineOf(std::uint32_t playlistId) const
@@ -1917,6 +1967,7 @@ private:
         if (taken) {
             ++m_result.taken;
             m_record.declined.erase(key);
+            m_record.declined.erase(leftOpenKey(key));
         } else {
             m_result.left.push_back(key);
         }
@@ -2352,6 +2403,7 @@ private:
             note(true, orderItemKey(playlist.id));
             for (const auto &key : playlist.members) {
                 m_record.declined.erase(memberItemKey(playlist.id, key));
+                m_record.declined.erase(leftOpenKey(memberItemKey(playlist.id, key)));
             }
             return;
         }

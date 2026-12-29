@@ -140,6 +140,7 @@ TestCase {
             property bool scanCancellable: false
             property int checkedCount: 0
             property int conflictCount: 0
+            property int openAnswerCount: 0
             property int stagedCount: 0
             property int scanCurrent: 0
             property int scanTotal: 0
@@ -157,6 +158,7 @@ TestCase {
             function resolveConflict() {}
             function clearConflictResolution() {}
             function resolveAllConflicts() {}
+            function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
             function stageSelected() {}
             function unstageAll() {}

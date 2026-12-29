@@ -1222,15 +1222,6 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                 const bool emptyAnswer = !row.resolvedSide.isEmpty()
                     && (row.resolvedSide == QLatin1String("rekordbox") ? conflict->rekordboxChoice.empty()
                                                                        : conflict->engineChoice.empty());
-                // Left open on a run without a record (unanswered, or its
-                // answer unticked): recorded as the rekordbox side stands,
-                // so it reads as Engine's own from now on and is not asked
-                // again (the plan's step 10 review decision). Keeping "the
-                // record before" would take the item out of a record there
-                // was none of, and a member both sides hold would then come
-                // back as a change of both. A refusal answers nothing and
-                // comes back.
-                const bool refusal = conflict->rekordboxChoice.empty() && conflict->engineChoice.empty();
                 // #136: a grid or a waveform answered with Engine's side is
                 // recorded with both sides' state, and asked again only
                 // once either changes (raiseAnalysisConflicts). Left open,
@@ -1263,15 +1254,17 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                     }
                     continue;
                 }
-                // One a save left alone because the stick had changed is
-                // asked again: nobody left it open (#425).
-                const bool openWithoutRecord = !analysis.baseline && !refusal && !row.changedSinceChosen;
+                // Left open (unanswered, or its answer unticked), it is
+                // asked again, with or without a record: one row ticked
+                // and saved does not decide the others (#570). The record
+                // marks what it could not tell apart from a change of
+                // Engine's own (settleLeftOpen).
                 // Held only while the conflict is open: answered, they go
                 // with the answer (EngineUpdateConflict::heldWhileOpen).
                 if (!emptyAnswer && !answeredByARow.count(row.uid)) {
                     offered.insert(conflict->heldWhileOpen.begin(), conflict->heldWhileOpen.end());
                 }
-                if ((emptyAnswer || openWithoutRecord) && !answeredByARow.count(row.uid)) {
+                if (emptyAnswer && !answeredByARow.count(row.uid)) {
                     for (const auto &key : withCueItems(conflict->header)) {
                         applied.insert(key);
                     }
@@ -1280,8 +1273,7 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                     // they are, whatever the record says, so a save of the
                     // answer alone would change nothing.
                     record.answeredWithoutAWrite = record.answeredWithoutAWrite
-                        || (emptyAnswer
-                            && conflict->header.reason != domain::EngineUpdateReason::RekordboxPathShared);
+                        || conflict->header.reason != domain::EngineUpdateReason::RekordboxPathShared;
                 }
             }
             continue;  // unanswered: comes back, never declined
@@ -2047,6 +2039,11 @@ void RekordboxExportSyncController::resolveAllConflicts(bool rekordboxSide)
     m_model.resolveAllConflicts(rekordboxSide);
 }
 
+void RekordboxExportSyncController::keepEngineForTheRest()
+{
+    m_model.resolveAllConflicts(false, true);
+}
+
 void RekordboxExportSyncController::clearAllConflictResolutions()
 {
     m_model.clearAllResolutions();
@@ -2770,6 +2767,9 @@ void RekordboxExportSyncController::stageSelected()
     // Who put each track, playlist and entry there (#559).
     domain::settleItemOrigins(next, analysis.baseline ? &*analysis.baseline : nullptr, applied, offered,
                               &analysis.engineMembers);
+    const std::set<std::string> asked = domain::askedWithoutRecord(analysis.proposal);
+    domain::settleLeftOpen(next, analysis.baseline ? &*analysis.baseline : nullptr, asked, applied, declined,
+                           analysis.proposal.leftOpenSettled);
     // #560: a Seabass mark both libraries settled goes.
     domain::dropSettledCueMarks(next, analysis.proposal.cueMarksSettled);
     std::set<std::string> leftOpen;
@@ -2814,6 +2814,7 @@ void RekordboxExportSyncController::stageSelected()
                                                                      std::move(appliedBy), std::move(reusedIds));
     ownRecord->keyTracksBy(analysis.pathKeyOf);
     ownRecord->leavesOpen(std::move(leftOpen));
+    ownRecord->asksAgain(asked);
     if (analysis.baseline && analysis.baseline->authorUnknown) {
         ownRecord->replacesRecordNotInStep();
     }

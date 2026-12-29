@@ -361,6 +361,7 @@ public:
         askWhereAuthorUnknown();
         askWhereSeabassAdded();
         holdWhatIsRefused();
+        settleWhatWasLeftOpen();
         // Held with the refusal they depend on (kindChanged's cascade).
         std::set<std::string> held(out.declinedSuppressed.begin(), out.declinedSuppressed.end());
         held.insert(heldBack.begin(), heldBack.end());
@@ -489,6 +490,10 @@ private:
     }
 
     bool authorUnknown() const { return base && base->authorUnknown; }
+
+    // Asked at an earlier Sync and left open: nothing recorded decides it
+    // (#570), so it is planned as on a stick without a record.
+    bool leftOpen(const std::string &itemKeyText) const { return base && isLeftOpen(*base, itemKeyText); }
 
     // Who made a change the record does not have (RekordboxBaseline::
     // authorUnknown): never rekordbox alone where nothing says so.
@@ -1182,7 +1187,8 @@ private:
             // holds track entries the read left out (#508): this may be
             // one of them, and a removal would be ticked on the strength
             // of a damaged file. Engine's own tracks stay as they are said.
-            const bool removalOffered = base ? b != nullptr : [&] {
+            const bool noRecordOfIt = !base || (!b && leftOpen(itemKeyText));
+            const bool removalOffered = !noRecordOfIt ? b != nullptr : [&] {
                 const auto importIt = in.enginePdbImportKey.find(e->sourceId);
                 return importIt == in.enginePdbImportKey.end() || importIt->second != 0;
             }();
@@ -1207,7 +1213,7 @@ private:
             remove.engine = *e;
             remove.pathKey = key;
             remove.playlistCount = static_cast<int>(e->playlists.size());
-            if (base) {
+            if (!noRecordOfIt) {
                 const auto apart = in.recordedApartKeys.find(key);
                 const bool recordedApart = apart != in.recordedApartKeys.end();
                 // It may be one file: then this row is Engine's only one of it.
@@ -2141,7 +2147,10 @@ private:
         std::optional<std::string> found;
         int candidates = 0;
         for (const auto &playlist : in.enginePlaylists) {
+            // One the record knows under this path is that playlist, whatever
+            // it is called in rekordbox now.
             if (playlist.folder || rekordboxPaths.count(playlist.path) || claimedEnginePaths.count(playlist.path)
+                || (base && base->findPlaylistByPath(playlist.path))
                 || countAt(playlist.path) != 1 || parentOf(playlist.path) != parentOf(r)) {
                 continue;
             }
@@ -2306,6 +2315,13 @@ private:
             conflict.engineSide = "Leave " + engineName + " without " + quoted(path);
         }
         conflict.rekordboxChoice = std::move(choice);
+        // Open, the record takes none of them, or the next plan would pair
+        // one with a playlist Engine does not have (#570).
+        for (const BaselinePlaylist *p : rest) {
+            if (p != &first) {
+                conflict.heldWhileOpen.push_back(playlistItemKey(p->id));
+            }
+        }
         out.conflicts.push_back(std::move(conflict));
         settle({key});
     }
@@ -2471,7 +2487,7 @@ private:
                     }
                     // Nearly the same tracks in the same folder: without a
                     // record that is asked with an answer to choose.
-                    if (!base && renameGuess(r, rekordboxPaths) == list.path) {
+                    if ((!base || leftOpen(playlistItemKey(r.id))) && renameGuess(r, rekordboxPaths) == list.path) {
                         continue;
                     }
                     is.why = !is.sameName ? "it has another name"
@@ -3001,7 +3017,7 @@ private:
                 continue;
             }
 
-            if (!base) {
+            if (!base || leftOpen(key)) {
                 if (const auto guess = renameGuess(r, rekordboxPaths)) {
                     claimedEnginePaths.insert(*guess);
                     const auto &eSet = eMembers.at(*guess);
@@ -3013,7 +3029,7 @@ private:
                     PlaylistRename rename;
                     rename.pdbId = r.id;
                     rename.turn = ++renameTurns;
-                    rename.fromPath = *guess;  // no record, so no rename of this plan before it
+                    rename.fromPath = *guess;  // in r's folder already, so no rename of this plan before it
                     rename.engineId = engineIdAt(*guess);
                     rename.toPath = r.path;
                     rename.toTitles = titlesOf(r);
@@ -3025,7 +3041,8 @@ private:
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(
                         key, false, true, EngineUpdateReason::NoBaselineRenameGuess,
-                        "No earlier record of this stick: " + engineName + "'s " + quoted(*guess)
+                        (base ? "No earlier record of this playlist: " : "No earlier record of this stick: ")
+                            + engineName + "'s " + quoted(*guess)
                             + " sits in the same folder and holds " + std::to_string(common) + " of these "
                             + std::to_string(std::set<std::string>(r.members.begin(), r.members.end()).size())
                             + " tracks; rekordbox may have renamed it",
@@ -3590,7 +3607,7 @@ private:
                     finish(edit, true, EngineUpdateReason::RekordboxRemoved,
                            changer() + " took this track out of " + quoted(path) + since(), key);
                     removes.push_back(std::move(edit));
-                } else if (bp && !notKnown(key)) {
+                } else if (bp && !notKnown(key) && !leftOpen(itemKeyText)) {
                     EngineOwnItem kept;
                     if (const Track *row = engineRow(key)) {
                         kept.engine = *row;
@@ -3602,7 +3619,9 @@ private:
                                              memberState(key));
                     out.engineOwnKept.push_back(std::move(kept));
                 } else {
-                    const auto reason = bp ? EngineUpdateReason::RecordedFileUnsure : EngineUpdateReason::NoBaselineEngineMember;
+                    const bool unsureFile = notKnown(key);
+                    const auto reason =
+                        unsureFile ? EngineUpdateReason::RecordedFileUnsure : EngineUpdateReason::NoBaselineEngineMember;
                     auto edit = removeEdit(key, itemKeyText);
                     finish(edit, true, reason,
                            "Take it out of " + engineName + "'s " + quoted(path), key);
@@ -3610,8 +3629,9 @@ private:
                     conflict.header = makeHeader(itemKeyText, false, true, reason,
                                                  engineName + "'s " + quoted(path)
                                                      + " holds this track and rekordbox's does not"
-                                                     + (bp ? ". " + notKnownText
-                                                           : std::string("; no earlier record says which side changed it")),
+                                                     + (unsureFile
+                                                            ? ". " + notKnownText
+                                                            : std::string("; no earlier record says which side changed it")),
                                                  memberState(key), st.deps);
                     conflict.pathKey = key;
                     conflict.rekordboxSide = "Take it out of " + quoted(path) + " in " + engineName;
@@ -3706,7 +3726,7 @@ private:
                         wholeOrder = true;
                     } else if (eb == bb && rb != bb) {
                         // rekordbox's change: each move its own item.
-                    } else if (rb == bb && eb != bb) {
+                    } else if (rb == bb && eb != bb && !leftOpen(orderItemKey(r.id))) {
                         EngineOwnItem keptRow;
                         keptRow.playlistPath = path;
                         keptRow.header = makeHeader(orderItemKey(r.id), false, false, EngineUpdateReason::EngineOwn,
@@ -3838,6 +3858,82 @@ private:
             }
         }
         heldBack.insert(orderItemKey(id));
+    }
+
+    // The record's marks of what was left open (#570) that both libraries
+    // agree on by now. In doubt the mark stays: it only asks.
+    void settleWhatWasLeftOpen()
+    {
+        if (!base || in.rekordboxTracksMissing()) {
+            return;
+        }
+        for (auto it = base->declined.lower_bound(leftOpenKey({})); it != base->declined.end(); ++it) {
+            const auto itemKeyText = leftOpenItem(it->first);
+            if (!itemKeyText) {
+                break;
+            }
+            const auto item = parseItemKey(*itemKeyText);
+            if (item && agreed(*item)) {
+                out.leftOpenSettled.push_back(*itemKeyText);
+            }
+        }
+    }
+
+    bool agreed(const ItemKey &item) const
+    {
+        const auto rekordboxRow = rByKey.find(item.pathKey);
+        const bool inRekordbox = rekordboxRow != rByKey.end();
+        const Track *e = engineRow(item.pathKey);
+        if (item.kind == ItemKey::Kind::Track) {
+            return inRekordbox == (eByKey.count(item.pathKey) > 0);
+        }
+        if (item.kind == ItemKey::Kind::Rating || item.kind == ItemKey::Kind::Comment) {
+            if (!inRekordbox || !eByKey.count(item.pathKey)) {
+                return true;  // no two values left
+            }
+            const Track &r = *rekordboxRow->second;
+            if (!e) {
+                return false;
+            }
+            return item.kind == ItemKey::Kind::Rating ? effectiveRating(r.rating) == effectiveRating(e->rating)
+                                                      : !r.commentUnread && r.comment == e->comment;
+        }
+        const BaselinePlaylist *r = now.findPlaylist(item.playlistId);
+        if (!r) {
+            return true;
+        }
+        if (item.kind == ItemKey::Kind::Playlist) {
+            return countAt(r->path) > 0;
+        }
+        // Engine's copy: where the plan found it, or at either name.
+        std::set<std::string> paths{r->path};
+        if (const auto st = status.find(r->id); st != status.end() && !st->second.engineNow.empty()) {
+            paths.insert(st->second.engineNow);
+        }
+        if (const BaselinePlaylist *b = base->findPlaylist(r->id)) {
+            paths.insert(b->path);
+        }
+        std::vector<const std::vector<std::string> *> lists;
+        for (const auto &path : paths) {
+            if (const auto list = eMembers.find(path); list != eMembers.end()) {
+                lists.push_back(&list->second);
+            }
+        }
+        if (item.kind == ItemKey::Kind::Member) {
+            const auto has = [&](const std::vector<std::string> &members) {
+                return std::find(members.begin(), members.end(), item.pathKey) != members.end();
+            };
+            const bool inEngine = std::any_of(lists.begin(), lists.end(), [&](const auto *list) { return has(*list); });
+            return has(r->members) == inEngine;
+        }
+        if (item.kind != ItemKey::Kind::Order || lists.empty()) {
+            return false;
+        }
+        const std::set<std::string> ours(r->members.begin(), r->members.end());
+        return std::all_of(lists.begin(), lists.end(), [&](const auto *list) {
+            const std::set<std::string> theirs(list->begin(), list->end());
+            return keepOnly(firstOccurrences(r->members), theirs) == keepOnly(firstOccurrences(*list), ours);
+        });
     }
 
     // A refusal names the playlist or the file, and nothing of what is in
@@ -4192,6 +4288,14 @@ private:
                                       : "Leave " + engineName + " without a rating";
                     return c;
                 };
+                const auto ratingsDiffer = [&] {
+                    auto c = conflictOf(EngineUpdateReason::NoBaselineValuesDiffer,
+                                        "Ratings differ (rekordbox " + starsText(rv) + ", " + engineName + " "
+                                            + starsText(ev) + ") and no earlier record says which side changed");
+                    c.rekordboxChoice.emplace_back(
+                        toEngine(rv, true, EngineUpdateReason::NoBaselineValuesDiffer, c.rekordboxSide));
+                    return c;
+                };
                 if (b) {
                     const auto bv = effectiveRating(b->rating);
                     if (bv == ev && !rv) {
@@ -4266,6 +4370,8 @@ private:
                                                      + starsText(ev) + " after Seabass last recorded the stick",
                                                  state);
                         out.engineOwnKept.push_back(std::move(kept));
+                    } else if (!bv && leftOpen(itemKeyText)) {
+                        out.conflicts.push_back(ratingsDiffer());
                     } else {
                         auto c = conflictOf(EngineUpdateReason::BothChanged,
                                             "Both sides changed the rating since Seabass last recorded the stick "
@@ -4279,12 +4385,7 @@ private:
                 } else if (rv && ev) {
                     // No record: only two ratings that are both set and
                     // differ are a question.
-                    auto c = conflictOf(EngineUpdateReason::NoBaselineValuesDiffer,
-                                        "Ratings differ (rekordbox " + starsText(rv) + ", " + engineName + " "
-                                            + starsText(ev) + ") and no earlier record says which side changed");
-                    c.rekordboxChoice.emplace_back(
-                        toEngine(rv, true, EngineUpdateReason::NoBaselineValuesDiffer, c.rekordboxSide));
-                    out.conflicts.push_back(std::move(c));
+                    out.conflicts.push_back(ratingsDiffer());
                 } else if (ev) {
                     // Clearing Engine's rating would be destructive and
                     // unattributed: it is Engine's own until a record says
@@ -4373,7 +4474,7 @@ private:
                                              engineName + " changed the comment after Seabass last recorded the stick",
                                              state);
                     out.engineOwnKept.push_back(std::move(kept));
-                } else if (b) {
+                } else if (b && !(b->comment.empty() && leftOpen(itemKeyText))) {
                     out.conflicts.push_back(conflictOf(EngineUpdateReason::BothChanged,
                                                        "Both sides changed the comment since Seabass last recorded "
                                                        "the stick"));
@@ -6299,6 +6400,33 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
         playlists.erase(child);
     }
     return gone;
+}
+
+std::set<std::string> askedWithoutRecord(const EngineUpdateProposal &proposal)
+{
+    std::set<std::string> keys;
+    for (const auto &conflict : proposal.conflicts) {
+        switch (conflict.header.reason) {
+        case EngineUpdateReason::NoBaselineImportedRow:
+        case EngineUpdateReason::NoBaselineEngineMember:
+        case EngineUpdateReason::NoBaselineRenameGuess:
+        case EngineUpdateReason::NoBaselineValuesDiffer:
+            // Not a genre (#368), nor a cue: those come back by themselves.
+            if (const auto item = parseItemKey(conflict.header.key); item && item->kind != ItemKey::Kind::HotCue
+                && item->kind != ItemKey::Kind::MemoryCue && item->kind != ItemKey::Kind::MemoryLoop) {
+                keys.insert(conflict.header.key);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    for (const auto &edit : proposal.membership) {
+        if (edit.header.reason == EngineUpdateReason::NoBaselineOrder) {
+            keys.insert(edit.header.key);
+        }
+    }
+    return keys;
 }
 
 EngineUpdateProposal EngineUpdatePlanner::plan(const EngineUpdateInput &input)

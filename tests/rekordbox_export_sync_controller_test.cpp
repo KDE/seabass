@@ -307,8 +307,7 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
     assert(controller.introText()
            == QStringLiteral("No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added in "
                              "rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to "
-                             "decide. Anything you leave undecided counts as Engine DJ's own from now on and is not "
-                             "asked again, except genres, which are asked again."));
+                             "decide. Anything you leave undecided stays as it is and is asked again next time."));
     assert(count(controller, "playlists") == FixtureCreates);
     assert(firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist")) >= 0);
     assert(count(controller, "membership") == FixtureMembership);
@@ -643,7 +642,17 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
     assert(controller.conflictCount() < FixtureConflictRows);
     controller.clearAllConflictResolutions();
     assert(controller.conflictCount() == FixtureConflictRows);
-    std::cout << "case 6 (every conflict answered at once, and every answer cleared) OK\n";
+    // Engine's side for the ones still open: the answer given stays (#570).
+    assert(controller.openAnswerCount() == FixtureConflictRows);
+    controller.resolveConflict(conflict, true);
+    const std::size_t answeredAt = static_cast<std::size_t>(conflict);
+    assert(controller.openAnswerCount() == FixtureConflictRows - 1);
+    controller.keepEngineForTheRest();
+    assert(controller.openAnswerCount() == 0);
+    assert(rowsOf(controller)[answeredAt].resolvedSide == QStringLiteral("rekordbox"));
+    assert(tickedRemovalKeys() == std::set<std::string>{conflictKey} && "only the answered one is removed");
+    controller.clearAllConflictResolutions();
+    std::cout << "case 6 (every conflict answered at once, the open ones alone, and every answer cleared) OK\n";
 
     // 5. A damaged record on this stick: the analysis fails with its
     //    reason, and the list it had is gone.
@@ -810,6 +819,12 @@ void testSmallSave(const fs::path &fixture)
     for (const auto &row : rowsOf(controller)) {
         assert(!RekordboxExportSyncListModel::writable(row.section) && "only conflicts and Engine's own are left");
     }
+    // Nobody answered a question, so every one is asked again, the record or
+    // not (#570).
+    assert(controller.conflictCount() == FixtureConflictRows);
+    assert(baseline->findPlaylistByPath(playlistPath) && std::any_of(baseline->declined.begin(), baseline->declined.end(), [](const auto &entry) {
+               return seabass::domain::leftOpenItem(entry.first).has_value();
+           }));
     const auto importState = seabass::infrastructure::engine::readRekordboxImportState(stick.engineUtf8(),
                                                                                        pathToUtf8(stick.pioneer));
     assert(importState.error.empty() && !importState.playerWillOfferImport());
@@ -2912,7 +2927,9 @@ void testEmptyAnswerWithARecord(const fs::path &fixture)
         const bool rekordboxWritesNothing = std::all_of(conflicts.begin(), conflicts.end(), [](const auto *c) {
             return c->rekordboxChoice.empty() && !c->engineChoice.empty();
         });
-        if (row < 0 && !conflicts.empty() && (engineWritesNothing || rekordboxWritesNothing)) {
+        // One the planner raises whatever the record says.
+        if (row < 0 && !conflicts.empty() && (engineWritesNothing || rekordboxWritesNothing)
+            && rows[i].header.reason == seabass::domain::EngineUpdateReason::RekordboxPathShared) {
             row = static_cast<int>(i);
             rekordboxSide = rekordboxWritesNothing;
         }
@@ -3074,13 +3091,22 @@ void testReusedAtASharedPath(const fs::path &fixture)
     const char *sections[] = {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
                               "cuesToEngine", "restoresToRekordbox"};
 
-    // A record of the stick as it stands: a save with nothing ticked.
+    // A record of the stick as it stands: a save with nothing ticked, the
+    // shared path left as Engine has it (left open, the record holds none
+    // of the group, #570).
     RekordboxExportSyncController controller;
     analyze(controller, stick);
     LibraryEditSession *session = sessionOf(stick);
     for (const char *section : sections) {
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
+    for (int i = 0; i < controller.rows()->rowCount(); ++i) {
+        const Row &row = rowsOf(controller)[static_cast<std::size_t>(i)];
+        if (row.section == Section::Conflicts && row.header.reason == d::EngineUpdateReason::RekordboxPathShared) {
+            controller.resolveConflict(i, false);
+        }
+    }
+    assert(controller.checkedCount() == 0);
     controller.stageSelected();
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
     auto baseline = testing::readBaseline(stick);

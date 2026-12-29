@@ -239,8 +239,10 @@ public:
     bool clearResolution(int row);
     // Every conflict row, answered ones included, answered the one way (a
     // refusal, which nothing answers, and one marked as changed since it
-    // was chosen stay as they are), or every answer taken back. One model reset, not a row change per answer.
-    void resolveAllConflicts(bool rekordboxSide);
+    // was chosen stay as they are), or every answer taken back; onlyOpen
+    // leaves the answered ones as they are. One model reset, not a row
+    // change per answer.
+    void resolveAllConflicts(bool rekordboxSide, bool onlyOpen = false);
     void clearAllResolutions();
 
     // What the save does with row `row`, one line each: for a track to add
@@ -293,6 +295,9 @@ public:
     int checkedCount() const;
     // Conflicts not answered yet.
     int unresolvedConflictCount() const;
+    // Those an answer for all the open ones takes: not a refusal, nor one
+    // marked as changed since it was chosen.
+    int openAnswerCount() const;
     // Rows whose write puts Engine's cue over a 0:00 cue on rekordbox
     // (CueEdit::startCueOverEngine, "Ignore cues at 0:00" on): one per
     // track, all in the cues-back-onto-rekordbox section. The page's

@@ -486,6 +486,27 @@ void testMarksOwnAdditionsRoundTrip()
     std::cout << "marks own additions: kept in the file, read back OK\n";
 }
 
+// #570: what a Sync left open is a declined line to every reader. The two
+// lines are the ones the test of the same name on Seabass/1.0 reads.
+void testLeftOpenIsADeclinedLine()
+{
+    const fs::path stick = freshStick("left open");
+    RekordboxBaseline b;
+    b.pdbSequence = 7;
+    b.writer = "Seabass 2.0.0";
+    seabass::domain::markLeftOpen(b, "member:4:music/a.mp3");
+    seabass::domain::markLeftOpen(b, "track:music/b.mp3");
+    std::string error;
+    const bool written = writeRekordboxBaseline(stick, b, NoHook, &error);
+    assert(written);
+    (void)written;
+    const std::string text = gunzip(readBytes(paths::stickRekordboxBaseline(stick)));
+    assert(contains(text, "\nx\topen:member:4:music/a.mp3\tasked\nx\topen:track:music/b.mp3\tasked\n"));
+    const auto back = readRekordboxBaseline(stick, &error);
+    assert(back && back->declined == b.declined);
+    std::cout << "what was left open is a declined line, read back (#570) OK\n";
+}
+
 void testSequenceReadAgreesAndReadsOnlyTheHeader()
 {
     const fs::path stick = freshStick("sequence");
@@ -851,6 +872,7 @@ int main()
     testGenreMarkerIsADeclinedEntry();
     testInStepIsKeptAndLostWithAnOlderWriter();
     testMarksOwnAdditionsRoundTrip();
+    testLeftOpenIsADeclinedLine();
     testSequenceReadAgreesAndReadsOnlyTheHeader();
     testHashMismatchIsRefusedNamingTheFile();
     testTruncatedFileIsRefused();

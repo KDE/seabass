@@ -250,6 +250,29 @@ private:
 // Whether a declined entry's key is one of these, which are no answer.
 bool isItemOriginKey(const std::string &key);
 
+// What a Sync left open that no record decides (#570): a question asked
+// because nothing recorded says which side changed the item, and an order the
+// record does not know. Recorded as rekordbox has it, the item would read as
+// Engine's own change from then on; the mark says that nobody decided, so the
+// planner offers it as on a stick without a record until it is answered or
+// both libraries agree. A declined entry outside the itemKey grammar, as the
+// seabass: marks are: "open:<itemKey>" with the text "asked". Seabass 1.0
+// reads it as any other declined entry, never takes it for a decline, and
+// drops it at its next Sync.
+inline constexpr const char *LeftOpenMark = "asked";
+std::string leftOpenKey(const std::string &itemKey);
+// The item the mark under `key` is about; nullopt for any other entry.
+std::optional<std::string> leftOpenItem(const std::string &key);
+bool isLeftOpen(const RekordboxBaseline &record, const std::string &itemKey);
+void markLeftOpen(RekordboxBaseline &record, const std::string &itemKey);
+// The marks of a Sync's record, after nextBaseline: `asked` (the proposal's,
+// askedWithoutRecord) and those `previous` has, without what this save
+// applies or declines and without what both libraries agree on by now
+// (`settled`, EngineUpdateProposal::leftOpenSettled).
+void settleLeftOpen(RekordboxBaseline &next, const RekordboxBaseline *previous, const std::set<std::string> &asked,
+                    const std::set<std::string> &applied, const std::map<std::string, std::string> &declined,
+                    const std::vector<std::string> &settled);
+
 // The origins of a Sync's record (#559), right after nextBaseline made
 // `next` from rekordbox now and kept what the save leaves as it was. The
 // record then has marksOwnAdditions. An item `next` has:

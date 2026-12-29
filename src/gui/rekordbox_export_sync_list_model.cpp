@@ -1727,7 +1727,7 @@ bool RekordboxExportSyncListModel::clearResolution(int rowIndex)
     return true;
 }
 
-void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide)
+void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide, bool onlyOpen)
 {
     // Not one changed on the stick since it was answered, nor one whose
     // answer would tick such a row (#425) or bring a track the DJ deleted:
@@ -1746,7 +1746,8 @@ void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide)
     };
     std::vector<int> uids;
     for (const auto &row : m_rows) {
-        if (row.section != Section::Conflicts || row.changedSinceChosen) {
+        if (row.section != Section::Conflicts || row.changedSinceChosen
+            || (onlyOpen && !row.resolvedSide.isEmpty())) {
             continue;
         }
         const auto conflicts = conflictsOf(row);
@@ -2356,6 +2357,19 @@ int RekordboxExportSyncListModel::unresolvedConflictCount() const
 {
     return static_cast<int>(std::count_if(m_rows.begin(), m_rows.end(), [](const Row &r) {
         return r.section == Section::Conflicts && r.resolvedSide.isEmpty();
+    }));
+}
+
+int RekordboxExportSyncListModel::openAnswerCount() const
+{
+    return static_cast<int>(std::count_if(m_rows.begin(), m_rows.end(), [](const Row &r) {
+        if (r.section != Section::Conflicts || !r.resolvedSide.isEmpty() || r.changedSinceChosen) {
+            return false;
+        }
+        const auto conflicts = conflictsOf(r);
+        return std::any_of(conflicts.begin(), conflicts.end(), [](const auto *conflict) {
+            return !conflict->rekordboxChoice.empty() || !conflict->engineChoice.empty();
+        });
     }));
 }
 

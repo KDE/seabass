@@ -938,6 +938,46 @@ void testRekeyed()
     std::cout << "rekeyed (two files of one key apart, members and declines with them) OK\n";
 }
 
+// #570: what a Sync left open is marked, until it is answered, declined or
+// the same in both libraries; the mark follows its track to another key.
+void testLeftOpen()
+{
+    using namespace seabass::domain;
+    RekordboxBaseline previous;
+    for (const char *key : {"track:a", "track:b", "track:c", "order:7", "member:7:a"}) {
+        markLeftOpen(previous, key);
+    }
+    RekordboxBaseline next;
+    next.declined = {{"track:c", "no"}, {"open:track:gone", LeftOpenMark}};
+    settleLeftOpen(next, &previous, {"track:new", "track:done"}, {"track:a", "track:done"}, {{"track:c", "no"}}, {"track:b"});
+    assert((next.declined
+            == std::map<std::string, std::string>{{"open:member:7:a", "asked"},
+                                                  {"open:order:7", "asked"},
+                                                  {"open:track:new", "asked"},
+                                                  {"track:c", "no"}}));
+    assert(isLeftOpen(next, "order:7") && !isLeftOpen(next, "track:a"));
+    assert(leftOpenItem("open:track:x") == "track:x" && !leftOpenItem("track:x") && !isItemOriginKey("open:track:x"));
+
+    RekordboxBaseline record;
+    record.tracks.resize(3);
+    record.tracks[0].pathKey = record.tracks[1].pathKey = "twin";
+    record.tracks[0].stickRelativePath = "Twin";
+    record.tracks[1].stickRelativePath = "tWin";
+    record.tracks[2].pathKey = "one";
+    record.tracks[2].stickRelativePath = "One";
+    for (const char *key : {"member:7:one", "rating:twin", "order:7", "track:elsewhere"}) {
+        markLeftOpen(record, key);
+    }
+    const auto apart = rekeyed(record, [](const std::string &path) { return "own " + path; });
+    assert((apart.declined
+            == std::map<std::string, std::string>{{"open:member:7:own One", "asked"},
+                                                  {"open:order:7", "asked"},
+                                                  {"open:rating:own Twin", "asked"},
+                                                  {"open:rating:own tWin", "asked"},
+                                                  {"open:track:elsewhere", "asked"}}));
+    std::cout << "what a Sync left open is marked, and follows its track (#570) OK\n";
+}
+
 int main()
 {
     testTracksCarriedWithUnknownOrigin();
@@ -953,6 +993,7 @@ int main()
     testSettleItemOrigins();
     testReusedPlaylistKey();
     testRekeyed();
+    testLeftOpen();
     std::cout << "rekordbox_baseline_test: all passed\n";
     return 0;
 }

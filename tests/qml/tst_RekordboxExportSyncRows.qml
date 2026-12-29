@@ -220,6 +220,7 @@ TestCase {
             property bool scanCancellable: false
             property int checkedCount: 0
             property int conflictCount: 0
+            property int openAnswerCount: 0
             property int startCueOverEngineCount: 0
             property int stagedCount: 0
             property int scanCurrent: 0
@@ -241,6 +242,7 @@ TestCase {
             function resolveConflict() {}
             function clearConflictResolution() {}
             function resolveAllConflicts() {}
+            function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
             function stageSelected() { stageCalls++; }
             function unstageAll() {}
@@ -340,6 +342,7 @@ TestCase {
             property bool scanCancellable: false
             property int checkedCount: 0
             property int conflictCount: 1
+            property int openAnswerCount: 1
             property int stagedCount: 0
             property int scanCurrent: 0
             property int scanTotal: 0
@@ -357,6 +360,7 @@ TestCase {
             function resolveConflict() {}
             function clearConflictResolution() {}
             function resolveAllConflicts() {}
+            function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
             function stageSelected() {}
             function unstageAll() {}
@@ -788,7 +792,7 @@ TestCase {
         verify(info.visible);
         compare(info.summaryText, page.conflictExplanation);
         verify(findChild(header, "rekordboxSideForAllButton").toolTipText.indexOf(page.conflictExplanation) > 0);
-        verify(findChild(header, "engineSideForAllButton").toolTipText.indexOf(page.conflictExplanation) > 0);
+        verify(findChild(header, "keepEngineForTheRestButton").toolTipText.indexOf(page.conflictExplanation) > 0);
         compare(findChild(sectionHeader(page, "membership"), "conflictExplanation").visible, false);
         compare(findChild(sectionHeader(page, "membership"), "conflictInfoButton").visible, false);
         // A row's buttons are its own concrete answer: a track's, and a

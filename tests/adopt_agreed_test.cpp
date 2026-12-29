@@ -491,6 +491,25 @@ void testOrigins()
     std::cout << "#559: the save's own additions are marked, gone ones unmarked OK\n";
 }
 
+// #570: what a Sync left open stays marked beside another page's save, until
+// both libraries have it alike.
+void testLeftOpen()
+{
+    const auto before = side(T, {{1, 0, "L", {"a"}}});
+    RekordboxBaseline record = before;
+    markLeftOpen(record, "member:1:b");
+    markLeftOpen(record, "track:elsewhere");
+    EngineAfterSave engine = engineAs(before);
+    engine.playlists.at("L").members = {"a", "b"};
+    adoptAgreed(record, before, before, engine);
+    assert(isLeftOpen(record, "member:1:b") && isLeftOpen(record, "track:elsewhere") && "still open");
+    const auto after = side(T, {{1, 0, "L", {"a", "b"}}});
+    adoptAgreed(record, before, after, engineAs(after));
+    assert(!isLeftOpen(record, "member:1:b") && "put into both");
+    assert(isLeftOpen(record, "track:elsewhere"));
+    std::cout << "#570: what was left open stays marked until both agree OK\n";
+}
+
 // #559, review MUST 3: what an export dropped and a Seabass save then put
 // back into export.pdb is Seabass's, though the record still has it as
 // rekordbox's (no Sync in between). A track by its rows' master ids:
@@ -555,6 +574,7 @@ int main()
     testOwnMoveOverEngineOrder();
     testOrigins();
     testPutBackBySave();
+    testLeftOpen();
     std::cout << "adopt_agreed OK\n";
     return 0;
 }

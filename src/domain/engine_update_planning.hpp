@@ -600,6 +600,10 @@ struct EngineUpdateProposal
     // holds the cue the mark says rekordbox had there. The record drops
     // the marks (dropSettledCueMarks).
     std::vector<std::string> cueMarksSettled;
+    // The items the record has as left open (#570, leftOpenKey) that both
+    // libraries agree on by now: the record drops their marks
+    // (settleLeftOpen). None while a track entry is left out (#508).
+    std::vector<std::string> leftOpenSettled;
     // How many of those the user declined; the others are held with a
     // refusal, and nobody declined them.
     std::size_t declinedBefore = 0;
@@ -611,6 +615,11 @@ struct EngineUpdateProposal
     // Sync Cue Points.
     bool onlyCues() const;
 };
+
+// What `proposal` asks, or offers, only because no record says which side
+// changed it, and a record as rekordbox has it would settle for good: left
+// open, the record marks it (settleLeftOpen, #570).
+std::set<std::string> askedWithoutRecord(const EngineUpdateProposal &proposal);
 
 // A paired tracks child renamed in rekordbox, as foldTracksChildren()
 // found it.

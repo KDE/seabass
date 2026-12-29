@@ -1024,8 +1024,9 @@ Page {
                             font.pointSize: Theme.fontSmall
                             text: root.sectionNotes[sectionHeader.section] || ""
                         }
-                        // Every conflict answered at once, answered ones too,
-                        // or every answer taken back.
+                        // Every conflict answered at once, answered ones too;
+                        // the ones still open kept as Engine has them; or
+                        // every answer taken back.
                         Button {
                             objectName: "rekordboxSideForAllButton"
                             visible: sectionHeader.conflicts
@@ -1041,17 +1042,17 @@ Page {
                             onClicked: root.controller.resolveAllConflicts(true)
                         }
                         Button {
-                            objectName: "engineSideForAllButton"
+                            objectName: "keepEngineForTheRestButton"
                             visible: sectionHeader.conflicts
                             Layout.leftMargin: Theme.tightSpacing
                             Layout.alignment: Qt.AlignVCenter
-                            text: qsTr("%1's side for all").arg(FormatLabels.label("engine"))
-                            enabled: root.idle
+                            text: qsTr("Keep %1's for the rest (%2)").arg(FormatLabels.label("engine")).arg(root.controller.openAnswerCount)
+                            enabled: root.idle && root.controller.openAnswerCount > 0
                             ToolTip.visible: hovered
-                            readonly property string toolTipText: qsTr("Answer every conflict with %1's side. ").arg(FormatLabels.label("engine"))
+                            readonly property string toolTipText: qsTr("Answer every conflict that is still open with %1's side. The answers you gave stay. ").arg(FormatLabels.label("engine"))
                                 + root.conflictExplanation
                             ToolTip.text: toolTipText
-                            onClicked: root.controller.resolveAllConflicts(false)
+                            onClicked: root.controller.keepEngineForTheRest()
                         }
                         ToolButton {
                             objectName: "clearAllChoicesButton"

@@ -227,8 +227,7 @@ TestCase {
         tryVerify(() => intro.visible, 2000, "the header unfolds at the top");
         compare(intro.text, "No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added "
                 + "in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide. "
-                + "Anything you leave undecided counts as Engine DJ's own from now on and is not asked again, "
-                + "except genres, which are asked again.");
+                + "Anything you leave undecided stays as it is and is asked again next time.");
         verify(intro.visible);
         compare(findChild(page.header, "conflictFigure").value, "960");
         compare(findChild(page.header, "checkedFigure").value, "952");
@@ -441,11 +440,12 @@ TestCase {
         const page = openOnAFreshCopy();
         const header = sectionHeader(page, "conflicts");
         const rekordboxAll = findChild(header, "rekordboxSideForAllButton");
-        const engineAll = findChild(header, "engineSideForAllButton");
+        const engineRest = findChild(header, "keepEngineForTheRestButton");
         const clearAll = findChild(header, "clearAllChoicesButton");
-        verify(rekordboxAll.visible && engineAll.visible && clearAll.visible);
+        verify(rekordboxAll.visible && engineRest.visible && clearAll.visible);
         compare(rekordboxAll.text, "rekordbox's side for all");
-        compare(engineAll.text, "Engine DJ's side for all");
+        compare(engineRest.text, "Keep Engine DJ's for the rest (960)");
+        verify(clearAll.mapToItem(header, clearAll.width, 0).x <= header.width + 1, "the header has room for them");
         compare(clearAll.text, "Clear all choices");
         compare(clearAll.enabled, false, "nothing to clear yet");
         compare(findChild(sectionHeader(page, "membership"), "rekordboxSideForAllButton").visible, false,
@@ -455,9 +455,16 @@ TestCase {
         compare(page.controller.conflictCount, 0);
         verify(page.controller.sectionCounts["tracksToRemove"] > removalsBefore, "the import conflicts' removals");
         compare(rowData(page, 0, "resolvedSide"), "rekordbox");
-        mouseClick(findChild(sectionHeader(page, "conflicts"), "engineSideForAllButton"));
-        compare(page.controller.sectionCounts["tracksToRemove"], removalsBefore);
-        compare(rowData(page, 0, "resolvedSide"), "engine");
+        compare(findChild(sectionHeader(page, "conflicts"), "keepEngineForTheRestButton").enabled, false, "none is open");
+        mouseClick(findChild(sectionHeader(page, "conflicts"), "clearAllChoicesButton"));
+        // One answered, and Engine's side for the others: the answer stays.
+        page.controller.resolveConflict(0, true);
+        const rest = findChild(sectionHeader(page, "conflicts"), "keepEngineForTheRestButton");
+        compare(rest.text, "Keep Engine DJ's for the rest (959)");
+        mouseClick(rest);
+        compare(page.controller.conflictCount, 0);
+        compare(rowData(page, 0, "resolvedSide"), "rekordbox");
+        compare(rowData(page, 1, "resolvedSide"), "engine");
         const clear = findChild(sectionHeader(page, "conflicts"), "clearAllChoicesButton");
         verify(clear.enabled);
         mouseClick(clear);
@@ -722,20 +729,15 @@ TestCase {
         compare(findChild(page, "savedToast").showing, false, "the page does not say it again");
         EditSessionRegistry.dismissBackgroundResult(line.id);
 
-        // Analysed again: the record is there, and what is left is what
-        // nobody decided, now Engine's own, and the conflicts that remain.
+        // Analysed again: the record is there, and what is left is Engine's
+        // own and every conflict: nobody decided one (#570).
         tryVerify(() => page.controller.hasBaseline && !page.controller.busy, 120000, "the page analyses again");
         compare(page.controller.stagedCount, 0);
-        // The three playlist paths, and the genre question left open
-        // (#368: asked again, nothing recorded its genres).
-        compare(page.controller.sectionCounts["conflicts"], 4);
-        // 2422 before the empty-pad rule (12391d90): the fixture's 17
-        // "Engine set pad N" rows were kept then and are writes onto
-        // rekordbox now, so they are no longer Engine's own.
-        // 2406 since #516 round 3 (M1): one track whose Engine pad holds a
-        // hot cue and a loop, with a record, differs from rekordbox and is
-        // held out with a row naming Sync Cue Points.
-        compare(page.controller.sectionCounts["engineOwnKept"], 2406);
+        compare(page.controller.sectionCounts["conflicts"], 960);
+        // The 1160 of before, and since #516 round 3 (M1) one track whose
+        // Engine pad holds a hot cue and a loop: with a record, it differs
+        // from rekordbox and is held out with a row naming Sync Cue Points.
+        compare(page.controller.sectionCounts["engineOwnKept"], 1161);
         let heldOut = 0;
         for (let i = 0; i < rowCount(page); ++i) {
             if (String(rowData(page, i, "reason")).indexOf("Sync them in Sync Cue Points") >= 0) {
@@ -810,6 +812,7 @@ TestCase {
             property bool scanCancellable: false
             property int checkedCount: 0
             property int conflictCount: 0
+            property int openAnswerCount: 0
             property int startCueOverEngineCount: 0
             property int stagedCount: 0
             property int scanCurrent: 0
@@ -831,6 +834,7 @@ TestCase {
             function resolveConflict() {}
             function clearConflictResolution() {}
             function resolveAllConflicts() {}
+            function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
             function stageSelected() { stageCalls++; }
             function unstageAll() {}
@@ -1102,6 +1106,7 @@ TestCase {
             property bool scanCancellable: false
             property int checkedCount: 0
             property int conflictCount: 1
+            property int openAnswerCount: 1
             property int stagedCount: 0
             property int scanCurrent: 0
             property int scanTotal: 0
@@ -1119,6 +1124,7 @@ TestCase {
             function resolveConflict() {}
             function clearConflictResolution() {}
             function resolveAllConflicts() {}
+            function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
             function stageSelected() {}
             function unstageAll() {}

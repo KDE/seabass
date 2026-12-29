@@ -394,6 +394,40 @@ int main(int argc, char **argv)
         std::cout << "case 3 (a stopped save records only what landed; nothing landed records nothing) OK\n";
     }
 
+    // 3b. #570: a question answered whose change is not reached is open
+    //     again, also on a first record. The retry goes on from the record
+    //     the stopped save wrote.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_stopped_open");
+        testing::levelImportCounter(stick);
+        const QString stopId = QStringLiteral("rekordbox-export-sync:stop");
+        const QString lateId = QStringLiteral("rekordbox-export-sync:late");
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, testing::rekordboxTracks(stick, 1)[0], 3, ValueOrigin::Unknown, 4000.0)};
+        domain::markLeftOpen(next, "track:nobody answered");
+        auto change = std::make_shared<RecordRekordboxBaselineChange>(
+            testing::stickRootOf(stick), next,
+            RecordRekordboxBaselineChange::AppliedBy{{SyncOntoEngineId.toStdString(), {"track:landed"}},
+                                                     {lateId.toStdString(), {"track:late"}}});
+        change->asksAgain({"track:landed", "track:late", "track:nobody answered"});
+        const SaveLoopResult saved = testing::saveChanges(
+            {owned(testing::syncOntoEngine(stick)), std::make_shared<CancellingChange>(stopId),
+             std::make_shared<testing::FailingChange>(lateId), change},
+            stick.pioneerPath(), stick.enginePath());
+        assert(saved.cancelled);
+        const auto stopped = testing::readBaseline(stick);
+        assert(stopped && domain::isLeftOpen(*stopped, "track:late") && "answered, not reached: open again");
+        assert(!domain::isLeftOpen(*stopped, "track:landed") && domain::isLeftOpen(*stopped, "track:nobody answered"));
+
+        const SaveLoopResult retried =
+            testing::saveChanges({std::make_shared<CancellingChange>(lateId), change}, stick.pioneerPath(), stick.enginePath());
+        assert(retried.appliedIds.contains(lateId));
+        const auto again = testing::readBaseline(stick);
+        assert(again && !domain::isLeftOpen(*again, "track:late") && "landed with the retry");
+        assert(!domain::isLeftOpen(*again, "track:landed") && domain::isLeftOpen(*again, "track:nobody answered"));
+        std::cout << "case 3b (#570: an answer that did not land is asked again, also after a retry) OK\n";
+    }
+
     // 4. The ledger: a wrapped sync onto a rekordbox track writes its cues,
     //    and the record has them as the track's set, of Seabass origin,
     //    in place of what `next` said.

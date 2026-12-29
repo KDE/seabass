@@ -181,13 +181,14 @@ void testLibraryPart()
         assert(application::engineUpdateTouchesLibrary(single) && application::engineUpdateLeavesOpen(single));
     }
     {
-        // The first Sync's sentence: genres left undecided are asked again.
+        // The first Sync's sentence: what is left undecided is asked again,
+        // a genre as anything else (#570).
         EngineUpdateProposal first;
-        assert(application::engineUpdateIntroText(first).ends_with("from now on and is not asked again."));
+        assert(application::engineUpdateIntroText(first).ends_with("stays as it is and is asked again next time."));
         first.conflicts.push_back(genres);
         const std::string said = application::engineUpdateIntroText(first);
         std::cout << "  " << said << "\n";
-        assert(said.ends_with("is not asked again, except genres, which are asked again."));
+        assert(said == application::engineUpdateIntroText(EngineUpdateProposal{}));
     }
     EngineUpdateConflict rating;
     rating.header.key = ratingItemKey("contents/a.mp3");

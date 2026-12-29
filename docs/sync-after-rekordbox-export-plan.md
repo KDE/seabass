@@ -227,13 +227,29 @@ one, unrated while Engine is rated) is Engine's own, kept, not a
 conflict: removing a value is destructive and unattributed, so the first
 run must not offer it. Two differing non-empty values stay a conflict.
 
-**Decision (review of step 10, 2026-10-09):** a conflict left unanswered
-on a baseline-less run is recorded as the rekordbox side stands, so on the
-next run the item reads as Engine's own and is kept, not asked again. No
-later information could answer the question, nothing is written, and a
-page that repeats a thousand unanswerable questions is worse than one
-that says, once, that undecided items count as Engine's own from now on.
-The first-run intro says exactly that.
+**Decision (#570, 2026-12-29):** a conflict left unanswered on a
+baseline-less run is asked again. A save settles only what was ticked or
+answered; everything else is offered again, the order of a playlist too.
+This replaces the decision of the review of step 10 (2026-10-09), which
+recorded an unanswered conflict as the rekordbox side stands, so that the
+next run read it as Engine's own and did not ask: a page that repeats a
+thousand unanswerable questions seemed worse than one that says once that
+undecided items count as Engine's own. In 2.0 the tick itself stages the
+row and nothing is ticked at the start, so a save of one ticked row would
+have settled the whole stick with it. The thousand questions have one
+answer now, "Keep Engine DJ's for the rest (N)", which leaves the answers
+already given alone. Seabass 1.0 keeps the old rule and says so on its
+page.
+
+The record says what was left open with one more kind of declined entry,
+`open:<itemKey>` with the text `asked`, for what it could not tell apart
+from Engine's own change otherwise: a track, a playlist entry or a
+playlist only Engine has, an order, and a rating or comment that differs.
+The planner treats such an item as on a stick without a record. The mark
+goes once the item is answered or declined, or once both libraries agree
+(`settleLeftOpen`, `EngineUpdateProposal::leftOpenSettled`). Seabass 1.0
+reads the entry as any other declined entry, never takes it for a decline
+and drops it at its next Sync, which then follows 1.0's rule.
 
 **Decision:** rows Seabass creates keep `pdbImportKey` 0. Stamping the
 pdb sequence would make them look like player imports, which is a lie
@@ -252,18 +268,18 @@ rows the feature wrote.
 The page is a proposal first, then one save, as Sync Cue Points is: an
 intro line saying what it was compared against ("Compared with how this
 stick looked when Seabass last saved it, export 15132" or, on the first
-run, three sentences saying what and to what: "No earlier record of this
+run, a few sentences saying what and to what: "No earlier record of this
 stick. What rekordbox has and Engine lacks is taken as added in rekordbox
 and is selected; what Engine has and rekordbox lacks is left for you to
-decide. Anything you leave undecided counts as Engine's own from now on
-and is not asked again."; one text for the page and the CLI,
+decide. Anything you leave undecided stays as it is and is asked again
+next time."; one text for the page and the CLI,
 application::engineUpdateIntroText),
 then sections, each with a section-wide checkbox and one per row, each
 row with its reason:
 
 1. Conflicts, unchecked, with two buttons in the style of Sync's "use
    these cues", and in the section's header "Rekordbox's side for all",
-   "Engine's side for all" and "Clear all choices"
+   "Keep Engine's for the rest (N)" and "Clear all choices"
 2. Playlists to create (parents first), rename, delete
 3. Tracks to add to Engine, with cues, rating, comment and cover riding
    along
@@ -692,7 +708,8 @@ What it reuses, and what it must not:
   at positions 6 to 7 in rekordbox and at the top in Engine; ..."; any
   other difference "The two orders differ (2 tracks move); Engine takes
   rekordbox's order". The reason code stays `NoBaselineOrder` without an
-  attributing record and `BothChanged` when both changed it. This
+  attributing record and `BothChanged` when both changed it. An order
+  left open without an attributing record is offered again (#570). This
   replaces the per-playlist order conflict of 9f5a6902 (one conflict
   keyed `order:<playlistId>`, rekordbox's order or Engine's).
 - Metadata: rating and comment in v1. Title, artist and album are v2

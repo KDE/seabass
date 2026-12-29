@@ -175,7 +175,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                     }
                 }
                 const auto underTheId = [&](const std::string &declinedKey) {
-                    const auto item = domain::parseItemKey(declinedKey);
+                    const auto item = domain::parseItemKey(domain::leftOpenItem(declinedKey).value_or(declinedKey));
                     return item && item->playlistId == reused->id
                         && (item->kind == domain::ItemKey::Kind::Playlist || item->kind == domain::ItemKey::Kind::Member
                             || item->kind == domain::ItemKey::Kind::Order);
@@ -193,6 +193,11 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
             keys.insert(reusedKey);
         }
         domain::keepPreviousItems(next, previous ? &*previous : nullptr, keys);
+        for (const auto &key : notLanded) {
+            if ((!m_recorded && m_asked.contains(key)) || (previous && domain::isLeftOpen(*previous, key))) {
+                domain::markLeftOpen(next, key);
+            }
+        }
         const auto writes = seabassWritesFor(m_stickRoot, after.rekordboxWrites, pathKeyOf);
         std::set<std::string> cuesLeft = m_leftOpen;
         cuesLeft.insert(keys.begin(), keys.end());
@@ -226,6 +231,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                 &error)) {
             throw notRecorded(error);
         }
+        m_recorded = true;
         // Right after the record, always: the one function that writes g.
         std::string genresError;
         std::string genresNote;

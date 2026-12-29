@@ -97,6 +97,8 @@ class RekordboxExportSyncController : public StagedCueEditController
     Q_PROPERTY(int checkedCount READ checkedCount NOTIFY listChanged)
     // Conflicts not answered yet.
     Q_PROPERTY(int conflictCount READ conflictCount NOTIFY listChanged)
+    // Those of them keepEngineForTheRest() answers: not a refusal.
+    Q_PROPERTY(int openAnswerCount READ openAnswerCount NOTIFY listChanged)
     // Tracks whose row puts Engine's cue back over a 0:00 cue on rekordbox
     // (CueEdit::startCueOverEngine, "Ignore cues at 0:00" on): the page's
     // inline note above the list counts them and links to Cues at 0:00.
@@ -148,6 +150,7 @@ public:
     bool canRememberExport() const;
     int checkedCount() const { return m_model.checkedCount(); }
     int conflictCount() const { return m_model.unresolvedConflictCount(); }
+    int openAnswerCount() const { return m_model.openAnswerCount(); }
     int startCueOverEngineCount() const { return m_model.startCueOverEngineCount(); }
     bool canStage() const;
     QString analysisOffNote() const;
@@ -170,6 +173,8 @@ public:
     // Every conflict of the list, answered ones included, answered the one
     // way (refusals stay open), or every answer taken back.
     Q_INVOKABLE void resolveAllConflicts(bool rekordboxSide);
+    // Engine's side for every conflict still open; the answers given stay.
+    Q_INVOKABLE void keepEngineForTheRest();
     Q_INVOKABLE void clearAllConflictResolutions();
 
     // Stages the ticked rows, and the record of this save, replacing what

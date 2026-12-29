@@ -1579,7 +1579,42 @@ void testLeftOpenWithoutARecord()
     add("two orders", listed("P", {Third, Same, Also}, "P", {Same, Also, Third}));
     add("a playlist that may be renamed", listed("New name", {Same, Also, Third}, "Old name", {Same, Also, Third}));
 
+    {
+        World w = listed("P", {}, "", {});
+        w.rekordboxPlaylists = {{"P", false, 1}, {"P", false, 2}};
+        byKey(w.rekordbox, lowerKey(Same))->playlists = {{"P", 0, 1}};
+        byKey(w.rekordbox, lowerKey(Also))->playlists = {{"P", 0, 2}};
+        add("two playlists of one name", std::move(w));
+    }
+
     const std::string newKey = trackItemKey("music/new.mp3");
+    // One of the questions answered with Engine's side, which writes nothing:
+    // Engine's own from then on, and its mark is gone. Not the playlists of
+    // one name, which the planner asks from the libraries as they are.
+    const auto keepsAnswer = [&](const std::string &what, const World &w, const RekordboxBaseline &record,
+                                 const EngineUpdateProposal &p) {
+        for (const auto &c : p.conflicts) {
+            if (!c.engineChoice.empty() || !isLeftOpen(record, c.header.key)) {
+                continue;
+            }
+            const std::set<std::string> answer{c.header.key};
+            RekordboxBaseline next = nextBaseline(&record, w.rekordbox, w.rekordboxPlaylists, 15132, answer, answer, {},
+                                                  stickRelative, lowerKey);
+            settleItemOrigins(next, &record, answer, answer, nullptr);
+            settleLeftOpen(next, &record, askedWithoutRecord(p), answer, {}, p.leftOpenSettled);
+            const auto after = plan(w, next);
+            const bool asked = std::any_of(after.conflicts.begin(), after.conflicts.end(),
+                                           [&](const auto &q) { return q.header.key == c.header.key; });
+            const bool kept = std::any_of(after.engineOwnKept.begin(), after.engineOwnKept.end(),
+                                          [&](const auto &q) { return q.header.key == c.header.key; });
+            if (asked || !kept || isLeftOpen(next, c.header.key)) {
+                std::cerr << "FAIL left open without a record, " << what << ": " << c.header.key
+                          << " answered with Engine's side is " << (asked ? "asked again" : kept ? "still marked" : "lost")
+                          << "\n";
+                ++failed;
+            }
+        }
+    };
     // What the page asks or offers, by key: true for a question.
     const auto openRows = [&](const EngineUpdateProposal &p) {
         std::map<std::string, bool> open;
@@ -1636,8 +1671,17 @@ void testLeftOpenWithoutARecord()
             RekordboxBaseline next = nextBaseline(previous, w.rekordbox, w.rekordboxPlaylists, 15132, offered, applied, {},
                                                   stickRelative, lowerKey);
             settleItemOrigins(next, previous, applied, offered, nullptr);
+            settleLeftOpen(next, previous, askedWithoutRecord(p), applied, {}, p.leftOpenSettled);
             record = std::move(next);
             p = plan(w, record);
+            keepsAnswer(what, w, *record, p);
+            for (const auto &c : p.conflicts) {
+                if (isLeftOpen(*record, c.header.key)
+                    && c.header.reasonText.find("Seabass last recorded") != std::string::npos) {
+                    std::cerr << "FAIL left open without a record, " << what << ": says \"" << c.header.reasonText << "\"\n";
+                    ++failed;
+                }
+            }
             const auto after = openRows(p);
             if (after != before) {
                 std::cerr << "FAIL left open without a record, " << what << ", after " << save << ": was" << text(before)
@@ -1645,6 +1689,22 @@ void testLeftOpenWithoutARecord()
                 ++failed;
             }
         }
+    }
+    // Left open, and then the same in both libraries: the mark goes, and the
+    // next difference is told as any other.
+    {
+        World w = listed("P", {Same}, "P", {Same, Also});
+        RekordboxBaseline record = baselineOf(w);
+        const std::string member = memberItemKey(1, lowerKey(Also));
+        markLeftOpen(record, member);
+        assert(plan(w, record).leftOpenSettled.empty());
+        byKey(w.engine, lowerKey(Also))->playlists.clear();
+        const auto agreed = plan(w, record);
+        assert(agreed.leftOpenSettled == std::vector<std::string>{member});
+        RekordboxBaseline next = nextBaseline(&record, w.rekordbox, w.rekordboxPlaylists, 15132, {}, {}, {},
+                                              stickRelative, lowerKey);
+        settleLeftOpen(next, &record, askedWithoutRecord(agreed), {}, {}, agreed.leftOpenSettled);
+        assert(!isLeftOpen(next, member));
     }
     assert(failed == 0);
     std::cout << "a stick without a record: what a save leaves open is offered again (#570) OK\n";

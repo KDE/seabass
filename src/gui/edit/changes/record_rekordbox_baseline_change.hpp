@@ -99,6 +99,11 @@ public:
     // Seabass's, and leaves their marks as they were (#560).
     void leavesOpen(std::set<std::string> keys) { m_leftOpen = std::move(keys); }
 
+    // What the page asked only because nothing recorded decides it
+    // (domain::askedWithoutRecord, #570): one whose change does not land is
+    // marked as left open.
+    void asksAgain(std::set<std::string> keys) { m_asked = std::move(keys); }
+
     static QString idString();
 
     QString id() const override;
@@ -121,6 +126,8 @@ private:
     std::optional<std::vector<domain::DeletedTrack>> m_leftOut;
     std::function<std::string(const std::string &)> m_pathKeyOf;
     std::set<std::string> m_leftOpen;
+    std::set<std::string> m_asked;
+    bool m_recorded = false;  // a save that stopped wrote the record, and the retry goes on from it
 };
 
 }  // namespace seabass::gui
