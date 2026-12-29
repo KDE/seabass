@@ -686,6 +686,7 @@ add_library(seabass_core STATIC
     src/infrastructure/engine/libdjinterop_engine_reader.cpp
     src/infrastructure/engine/libdjinterop_engine_library_creator.cpp
     src/infrastructure/engine/engine_artwork.cpp
+    src/infrastructure/media/volume_label.cpp
     src/infrastructure/engine/engine_sample_rates.cpp
     src/infrastructure/engine/engine_analysis_state.cpp
     src/infrastructure/engine/engine_import_state.cpp
@@ -977,6 +978,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/engine/engine_tag_tree.cpp
     src/infrastructure/engine/engine_track_rows.cpp
     src/infrastructure/engine/engine_artwork.cpp
+    src/infrastructure/media/volume_label.cpp
     src/infrastructure/engine/engine_import_state.cpp
     src/infrastructure/engine/libdjinterop_engine_library_creator.cpp
     src/infrastructure/engine/libdjinterop_engine_reader.cpp
@@ -1170,6 +1172,8 @@ else()
         src/infrastructure/process/run_command_posix.cpp
     )
     target_link_libraries(seabass_core PUBLIC udev)
+    # volume_label.cpp
+    target_link_libraries(seabass_core_testing PUBLIC udev)
 endif()
 
 # --- OneLibrary/Device Library Plus (exportLibrary.db) cue writer -- ---

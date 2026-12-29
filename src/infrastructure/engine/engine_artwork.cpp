@@ -5,20 +5,12 @@
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_sqlite.hpp"
+#include "infrastructure/media/volume_label.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/whole_file.hpp"
 
 #include <sqlite3.h>
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 #include <algorithm>
 #include <cctype>
@@ -485,24 +477,17 @@ ArtworkStorage classifyArtworkReference(std::string_view reference, ReferenceTyp
 }
 
 // The stick's volume label, which is what Engine OS mounts it under
-// (/media/<label>). On Linux and macOS the mount point is named after it
-// (/media/<user>/<label>, /Volumes/<label>); on Windows a drive's root
-// has no name of its own, so there it is asked of the volume. A stick
-// opened as a folder is named after the folder, on Windows too:
-// GetVolumeInformationW answers only for a volume's root, and asked
-// about C:\...\PLAYERSTICK it fails and the label would be empty.
+// (/media/<label>). The volume's own where the system knows it: of two
+// sticks with one name, the second is mounted here as NAME1. Else the name
+// of the folder it is in, as for a stick opened as a folder. A Windows
+// drive's root has no such name.
 std::string volumeLabelOf(const std::string &stickRoot)
 {
+    if (auto label = media::mountedVolumeLabel(stickRoot)) {
+        return *label;
+    }
 #if defined(_WIN32)
     if (pathFromUtf8(stickRoot).relative_path().empty()) {
-        std::wstring root = pathFromUtf8(stickRoot).make_preferred().wstring();
-        if (!root.empty() && root.back() != L'\\') {
-            root += L'\\';
-        }
-        wchar_t name[MAX_PATH + 1] = {};
-        if (GetVolumeInformationW(root.c_str(), name, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0)) {
-            return pathToUtf8(fs::path(name));
-        }
         return {};
     }
 #endif
@@ -645,29 +630,6 @@ bool linksTo(sqlite3 *handle, const std::string &label, std::vector<LinkRow> &ro
 std::string stickLabelForArtwork(const std::string &stickRoot)
 {
     return volumeLabelOf(stickRoot);
-}
-
-bool artworkLinkNamesAnotherPlace(std::string_view reference, const std::string &label)
-{
-    std::string path(reference);
-    std::replace(path.begin(), path.end(), '\\', '/');
-    const auto tail = path.find(StickTail);
-    if (tail == std::string::npos) {
-        return false;
-    }
-    path.erase(tail);
-    for (const std::string_view scheme : {ImportedPrefix, std::string_view("fileart/")}) {
-        if (path.starts_with(scheme)) {
-            path.erase(0, scheme.size());
-        }
-    }
-    if (path.empty() || path.back() != '/') {
-        return !path.empty();  // "OLD PIONEER/Artwork": a folder of another name
-    }
-    path.pop_back();
-    const std::string name = path.substr(path.rfind('/') + 1);  // path-ok: npos + 1 is 0, the whole of it
-    const bool isDrive = name.size() == 2 && name[1] == ':';
-    return !name.empty() && !isDrive && !sameStickLabel(name, label);
 }
 
 namespace
