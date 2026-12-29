@@ -41,6 +41,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/sleep_inhibitor.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -1173,6 +1174,71 @@ int main()
         assert(result.backups[0].backupDir == pathToQString(root / "Seabass" / "backups"));
         assert(fs::exists(root / "Seabass" / "seabass.log"));
         std::cout << "case 5 (backupOnce dedups and feeds undo) OK\n";
+    }
+
+    // 5b. A change needs a second record and the stick does not take the
+    //     note of it: nothing of that change is written, what the change
+    //     before it wrote goes back, and the message says what to do. The
+    //     same for the undo copy made before the first change (#589).
+    {
+        Log log;
+        CancellationToken token;
+        const fs::path earlier = pioneer / "rekordbox" / "earlier.dat";
+        const fs::path later = pioneer / "rekordbox" / "later.dat";
+        std::ofstream(earlier, std::ios::binary | std::ios::trunc) << "earlier";
+        std::ofstream(later, std::ios::binary | std::ios::trunc) << "later";
+        const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(
+            pathToUtf8(root / "Seabass" / "backups"));
+        fs::remove(note);  // the loop alone leaves the one of the save above
+        bool refuse = false;
+        seabass::infrastructure::setDurableStepFailureForTests(
+            [&refuse](const std::string &path, seabass::infrastructure::DurableStep) {
+                return refuse && path.find(".save-in-progress") != std::string::npos ? EIO : 0;
+            });
+        const auto write = [](const fs::path &file) {
+            assert(seabass::infrastructure::writeFileDurablyAtomic(pathToUtf8(file), "written"));
+        };
+        const auto bytes = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const auto saysWhatToDo = [](const QString &error) {
+            return error.contains(QStringLiteral("could not be written to the stick"))
+                && error.contains(QStringLiteral("The save did not go on"))
+                && error.contains(QStringLiteral("then save again")) && !error.contains(QStringLiteral("--"));
+        };
+        bool laterWritten = false;
+        SaveContext ctx(token, noProgress, {}, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<FakeChange>("a", Behavior::Ok, log, [&](SaveContext &c) {
+                c.backupOnce(pathToUtf8(earlier), "earlier");
+                write(earlier);
+            }),
+            std::make_shared<FakeChange>("b", Behavior::Ok, log, [&](SaveContext &c) {
+                assert(bytes(earlier) == "written");
+                refuse = true;
+                c.backupOnce(pathToUtf8(later), "later");
+                laterWritten = true;
+                write(later);
+            }),
+        };
+        const auto result = runSaveLoop(changes, ctx);
+        std::cout << "  says: " << result.error.toStdString() << "\n";
+        assert(!laterWritten && result.failedId == "b" && result.appliedIds.isEmpty() && result.rolledBack);
+        assert(saysWhatToDo(result.error));
+        assert(bytes(earlier) == "earlier" && bytes(later) == "later");
+        assert(result.backups.empty() && !fs::exists(note));
+
+        SaveContext before(token, noProgress, {}, rb, {});
+        const auto refused =
+            runSaveLoop({std::make_shared<BacksUpFiles>("c", std::vector<std::string>{pathToUtf8(later)})}, before);
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        std::cout << "  says: " << refused.error.toStdString() << "\n";
+        assert(saysWhatToDo(refused.error) && refused.appliedIds.isEmpty() && refused.backups.empty());
+        std::error_code ec;
+        fs::remove(earlier, ec);
+        fs::remove(later, ec);
+        std::cout << "case 5b (no note for a second record: the save goes back) OK\n";
     }
 
     // 6. shared<T>() creates a per-save resource once and hands the same

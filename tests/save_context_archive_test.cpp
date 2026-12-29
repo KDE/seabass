@@ -19,6 +19,7 @@
 #include <cerrno>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -120,6 +121,26 @@ seabass::application::BackupRecord onlyRecord(const fs::path &stick)
     const auto records = store.list();
     assert(records.size() == 1);
     return records.front();
+}
+
+// What `run` throws; empty when it does not.
+std::string thrownBy(const std::function<void()> &run)
+{
+    try {
+        run();
+    } catch (const std::exception &e) {
+        return e.what();
+    }
+    return {};
+}
+
+// The stick takes everything but the note of the save, until {} is set.
+void refuseTheNote(int why)
+{
+    seabass::infrastructure::setDurableStepFailureForTests(
+        [why](const std::string &path, seabass::infrastructure::DurableStep) {
+            return path.find(".save-in-progress") != std::string::npos ? why : 0;
+        });
 }
 
 bool runningAsRoot()
@@ -329,14 +350,22 @@ int main()
         const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(seabass::pathToUtf8(backupsOf(stick)));
         fs::create_directories(note / "in the way");  // a folder where the note has to go
         SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
-        std::string said;
-        try {
-            ctx.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "Cues");
-        } catch (const std::exception &e) {
-            said = e.what();
-        }
-        assert(said.find("could not be written to the stick, so the save did not go on") != std::string::npos);
+        const std::string said = thrownBy([&] { ctx.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "Cues"); });
+        assert(said.find("Undo Last Save") != std::string::npos
+               && said.find("could not be written to the stick") != std::string::npos);
+        // What to do, the save loop says: it knows whether the save stopped.
+        assert(said.find("save again") == std::string::npos && said.find("did not go on") == std::string::npos);
         assert(stickLog(stick).find("could not note the save in progress in") != std::string::npos);
+        // Nor does the next file go into the same record without a note (#589).
+        const std::string next = seabass::pathToUtf8(rb / "exportExt.pdb");
+        assert(thrownBy([&] { ctx.backupOnce(next, "Cues"); }) == said);
+        assert(thrownBy([&] { ctx.backupAllNow({{next, "Cues"}}); }) == said);
+        assert(ctx.backupIdOf(next).empty());
+        // The stick takes it again: noted, and backed up.
+        fs::remove_all(note);
+        assert(ctx.backupOnce(next, "Cues"));
+        assert(seabass::infrastructure::backup::interruptedSaveRecords(seabass::pathToUtf8(backupsOf(stick)))
+               == std::vector<std::string>{ctx.backupIdOf(next)});
         std::cout << "case 5 (a note that cannot be written stops the save, and is logged) OK\n";
     }
 
@@ -355,10 +384,7 @@ int main()
             unfinished = earlier.backupIdOf(seabass::pathToUtf8(rb / "export.pdb"));
         }
         SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
-        seabass::infrastructure::setDurableStepFailureForTests(
-            [why](const std::string &path, seabass::infrastructure::DurableStep) {
-                return path.find(".save-in-progress") != std::string::npos ? why : 0;
-            });
+        refuseTheNote(why);
         bool stopped = false;
         bool full = false;
         try {
@@ -372,6 +398,50 @@ int main()
         assert(recordIds(stick) == std::vector<std::string>{unfinished} && !ctx.hasBackups());
         assert(seabass::infrastructure::backup::interruptedSaveRecords(backups) == std::vector<std::string>{unfinished});
         std::cout << "case 5b (no note, no save, " << (full ? "stick full" : "write error") << ") OK\n";
+    }
+
+    // Case 5c: the same for a file that is not there yet and for one about
+    // to be moved, the first time and again under the same label.
+    for (const bool moving : {false, true}) {
+        const fs::path stick = freshStick(scratch, moving ? "no-note-moved" : "no-note-absent");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        const std::string from = seabass::pathToUtf8(rb / "exportExt.pdb");
+        const std::string to = seabass::pathToUtf8(rb / "not-there-yet.dat");
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        const auto ask = [&] {
+            if (moving) {
+                ctx.noteMoved(from, to, "Files");
+            } else {
+                ctx.backupOnceRemovable(to, "Files");
+            }
+        };
+        refuseTheNote(EIO);
+        const std::string first = thrownBy(ask);
+        const std::string second = thrownBy(ask);
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        assert(first.find("could not be written to the stick") != std::string::npos && second == first);
+        assert(fs::exists(seabass::pathFromUtf8(from)) && !fs::exists(seabass::pathFromUtf8(to)));
+        std::cout << "case 5c (no note, " << (moving ? "nothing moved" : "no new file") << ") OK\n";
+    }
+
+    // Case 5d: the same at the join of an undo copy that ran alongside the
+    // changes: its record goes, and every later join says it too. A full
+    // stick is called full (#589).
+    for (const int why : {EIO, ENOSPC}) {
+        const fs::path stick = freshStick(scratch, why == EIO ? "no-note-alongside" : "no-note-alongside-full");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        refuseTheNote(why);
+        const bool started = ctx.startUndoCopyInBackground({{seabass::pathToUtf8(rb / "export.pdb"), "Playlists"}});
+        const std::string first = thrownBy([&] { ctx.joinUndoCopy(); });
+        const std::string second = thrownBy([&] { ctx.joinUndoCopy(); });
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        assert(started);
+        assert(first.find(why == EIO ? "could not be written to the stick" : "Not saved: the stick is full")
+               != std::string::npos);
+        assert(second == first);
+        assert(recordIds(stick).empty() && !ctx.hasBackups());
+        std::cout << "case 5d (no note for a copy alongside, " << (why == EIO ? "write error" : "stick full") << ") OK\n";
     }
 
     // Case 6: releasing space when the stick is tight takes an earlier
