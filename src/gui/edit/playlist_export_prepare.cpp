@@ -957,8 +957,19 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                            + "), so its playlist cannot be exported with any confidence.";
         return prepared;
     }
-    // Not another library's version of it either (#643).
-    if (!source.enginePlaylistsUnread.empty()) {
+    // Not another library's version of it either (#643), unless it was picked
+    // in that one: Engine's was only to be compared with it (#647).
+    const bool engineNotCompared = !source.enginePlaylistsUnread.empty()
+        && (request.sourceFormat == "rekordbox" || request.sourceFormat == "onelibrary");
+    if (engineNotCompared) {
+        prepared.warnings.push_back(
+            enginePlaylistsUnreadMessage(source.enginePlaylistsUnread,
+                                         QStringLiteral("the playlist was not compared with Engine DJ's version of it"),
+                                         QStringLiteral("this stick's"),
+                                         QStringLiteral("The export follows %1 and can go on.")
+                                             .arg(QString::fromStdString(domain::catalogDisplayName(request.sourceFormat))))
+                .toStdString());
+    } else if (!source.enginePlaylistsUnread.empty()) {
         prepared.refusal = enginePlaylistsUnreadMessage(source.enginePlaylistsUnread,
                                                         QStringLiteral("what belongs in the playlist is not known for sure "
                                                                        "and it was not exported"))
@@ -1035,7 +1046,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         {"rekordbox", &source.catalogs.rekordbox}, {"onelibrary", &source.catalogs.oneLibrary}, {"engine", &source.catalogs.engine}};
     std::vector<std::pair<std::string, std::vector<std::pair<int, std::string>>>> entriesBy;
     for (const auto &[format, catalog] : sourceLibraries) {
-        if (!*catalog
+        if (!*catalog || (engineNotCompared && std::string(format) == "engine")
             || std::find(found.otherTitles.begin(), found.otherTitles.end(), format) != found.otherTitles.end()
             || std::find(found.unclear.begin(), found.unclear.end(), format) != found.unclear.end()) {
             continue;

@@ -504,6 +504,25 @@ int main(int argc, char **argv)
                which + "'s Engine playlists do not read: refused, not \"" + unread.refusal + "\"");
         expect(unread.rows.empty() && !unread.staged && unread.staging.changes.empty(),
                which + "'s Engine playlists do not read: nothing is prepared");
+        // Picked in a library that reads, A's Engine library holds nothing up
+        // (#647): the four go, and what was not compared is said. B's still does.
+        for (const char *picked : {"rekordbox", "onelibrary", "engine"}) {
+            PlaylistExportRequest from = request;
+            from.sourceFormat = picked;
+            const PreparedPlaylistExport one = prepare(from, b);
+            const std::string what = which + "'s Engine playlists do not read, picked in " + picked;
+            const bool goesOn = onA && from.sourceFormat != "engine";
+            expect(one.refusal.empty() == goesOn && one.rows.size() == (goesOn ? 4u : 0u),
+                   what + (goesOn ? ": goes on, not \"" : ": refused, not \"") + one.refusal + "\"");
+            const auto said = std::count_if(one.warnings.begin(), one.warnings.end(), [](const std::string &warning) {
+                return warning.find("was not compared with Engine DJ's version") != std::string::npos
+                    && warning.find("can go on") != std::string::npos && warning.find("Nothing was changed") == std::string::npos;
+            });
+            expect(said == (goesOn ? 1 : 0), what + ": what was not compared is said once, and only there");
+            expect(std::none_of(one.warnings.begin(), one.warnings.end(),
+                                [](const std::string &warning) { return warning.find("Engine DJ 0") != std::string::npos; }),
+                   what + ": Engine's playlist is not told as empty");
+        }
         damage.putBack();
         const PreparedPlaylistExport again = prepare(request, b);
         expect(again.refusal.empty() && again.rows.size() == 4,
