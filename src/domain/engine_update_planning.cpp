@@ -2298,9 +2298,11 @@ private:
             // every move under the playlist's order item.
             bool wholeOrder = false;
             EngineUpdateReason orderReason = EngineUpdateReason::RekordboxMoved;
-            // rekordbox still has the order of before Seabass's change
-            // (#571): the export says nothing about it, so it is asked.
+            // Seabass changed the order and rekordbox never took that over
+            // (#571): it still has the earlier one, or by now one of its
+            // own. Asked, never ticked.
             std::optional<ReorderedHere> orderOfBefore;
+            bool earlierOrder = true;
             if (rc != ec) {
                 const std::set<std::string> kept = longestCommonOrder(ec, rc);
                 for (const auto &key : rc) {
@@ -2320,8 +2322,11 @@ private:
                     const auto bb = keepOnly(firstOccurrences(bp->members), inAll);
                     if (rb != bb) {
                         orderOfBefore = reorderedHere(*base, r.id);
-                        if (orderOfBefore && !hasOrderOfBefore(*orderOfBefore, rm, bp->members)) {
-                            orderOfBefore.reset();
+                        earlierOrder = orderOfBefore && hasOrderOfBefore(*orderOfBefore, rm, bp->members);
+                        if (orderOfBefore && !earlierOrder && orderOfBefore->pdbSequence == in.currentSequence) {
+                            orderOfBefore.reset();  // Seabass's own order, which the record has yet to take
+                        } else if (orderOfBefore) {
+                            orderOfBefore = orderAskedAbout(*orderOfBefore, rm, bp->members);
                         }
                     }
                     if (orderOfBefore) {
@@ -2446,8 +2451,10 @@ private:
             }
             if (!question.rekordboxChoice.empty()) {
                 question.header = makeHeader(orderItemKey(r.id), false, true, orderReason,
-                                             "Seabass changed the order of " + quoted(path)
-                                                 + "; rekordbox still has its earlier order",
+                                             earlierOrder ? "Seabass changed the order of " + quoted(path)
+                                                     + "; rekordbox still has its earlier order"
+                                                          : "The order of " + quoted(path)
+                                                     + " was changed in Seabass and in rekordbox",
                                              orderState, st.deps);
                 question.rekordboxSide = "Give " + quoted(path) + " rekordbox's order in " + engineName;
                 question.engineSide = "Keep " + engineName + "'s order of " + quoted(path);

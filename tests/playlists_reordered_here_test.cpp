@@ -396,6 +396,12 @@ RekordboxBaseline turned()
     return record;
 }
 
+Keys keepOnly(Keys keys, const Keys &these)
+{
+    std::erase_if(keys, [&](const std::string &key) { return std::find(these.begin(), these.end(), key) == these.end(); });
+    return keys;
+}
+
 Keys notedOrder(const RekordboxBaseline &record)
 {
     const auto note = reorderedHere(record, 12);
@@ -535,19 +541,30 @@ void testTheOrderAndRekordboxsChanges()
     expectAsked(sync(record, ordered({"a.mp3", "c.mp3"}), engine, 20), "a track taken out", 1);
     expect(engine["Set"].members == Keys({"c.mp3", "a.mp3"}), "the track is out, the order stays");
 
-    // A third order is a change made in rekordbox, as ever; also after the
-    // answer to keep Engine's.
+    // A third order is asked about too, also after the answer to keep
+    // Engine's over the earlier one.
     const Keys third = {"b.mp3", "a.mp3", "c.mp3"};
     record = turned();
     engine = engineOf(ordered(Turned));
-    const auto p = sync(record, ordered(third), engine, 20);
-    expect(p.conflicts.empty() && engine["Set"].members == third && notedOrder(record).empty(), "a third order is taken");
+    for (const std::uint64_t sequence : {20, 21}) {
+        expectAsked(sync(record, ordered(third), engine, sequence), "a third order");
+        expect(engine["Set"].members == Turned && notedOrder(record) == third, "a third order: Engine's stays");
+    }
+    sync(record, ordered(third), engine, 22, {}, {OrderKey});
+    expect(engine["Set"].members == third && notedOrder(record).empty(), "a third order taken");
+    const auto next = sync(record, ordered(Earlier), engine, 23);
+    expect(next.conflicts.empty() && engine["Set"].members == Earlier, "and one after that is a change as ever");
     record = turned();
     engine = engineOf(ordered(Turned));
     sync(record, ordered(Earlier), engine, 20, {OrderKey});
-    const auto later = sync(record, ordered(third), engine, 30);
-    expect(later.conflicts.empty() && !later.membership.empty() && engine["Set"].members == third,
-           "kept, and then a third order: taken");
+    // Kept again, with a track put in by the same Sync.
+    const Keys thirdAndMore = {"b.mp3", "d.mp3", "a.mp3", "c.mp3"};
+    expectAsked(planOf(ordered(third), engine, record, 30), "kept, and then a third order");
+    expectAsked(sync(record, ordered(thirdAndMore), engine, 30, {OrderKey}), "a third order and a track", 1);
+    expect(keepOnly(engine["Set"].members, Turned) == Turned && engine["Set"].members.size() == 4
+               && notedOrder(record) == thirdAndMore,
+           "the track is in, Engine's order stays");
+    expect(rowsOf(planOf(ordered(thirdAndMore), engine, record, 31)) == 0, "kept over it: not asked again");
 
     // rekordbox has Seabass's order by now, in an export of its own.
     record = turned();
@@ -556,8 +573,8 @@ void testTheOrderAndRekordboxsChanges()
     expect(notedOrder(record).empty(), "one order in both");
 }
 
-// Tracks put in after the answer to keep Engine's order: they ask nothing, and
-// a move of one in rekordbox is a change as any other.
+// Tracks put in after the answer to keep Engine's order: they ask nothing. A
+// move of one in rekordbox asks about its order again, and ticks nothing.
 void testTheOrderAndLaterTracks()
 {
     const Keys more = {"a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3"};
@@ -572,10 +589,18 @@ void testTheOrderAndLaterTracks()
         expect(notedOrder(record) == more, what + "they are noted where rekordbox has them");
         const auto quiet = sync(record, ordered(more), engine, 22);
         expect(quiet.membership.empty() && quiet.conflicts.empty() == kept, what + "nothing new after that");
-        const auto moved = sync(record, ordered(swapped), engine, 23);
-        expect(moved.conflicts.empty() && !moved.membership.empty() && engine["Set"].members == swapped,
-               what + "the two swapped in rekordbox: taken");
-        expect(notedOrder(record).empty(), what + "and the note is gone");
+        const Keys has = engine["Set"].members;
+        for (const std::uint64_t sequence : {23, 24}) {
+            expectAsked(sync(record, ordered(swapped), engine, sequence), what + "the two swapped in rekordbox");
+            expect(engine["Set"].members == has && notedOrder(record) == swapped, what + "Engine's stays, theirs is noted");
+        }
+        RekordboxBaseline theirs = record;
+        Engine its = engine;
+        sync(theirs, ordered(swapped), its, 25, {}, {OrderKey});
+        expect(its["Set"].members == swapped && notedOrder(theirs).empty(), what + "rekordbox's taken");
+        sync(record, ordered(swapped), engine, 25, {OrderKey});
+        expect(engine["Set"].members == has && rowsOf(planOf(ordered(swapped), engine, record, 26)) == 0,
+               what + "Engine's kept over it: not asked again");
     }
 
     // One taken out in rekordbox, and put back in another place: only that.
@@ -620,6 +645,16 @@ void testTheOrderWithATrackTwice()
                what + "noted, though the record has the earlier order");
         expect(rowsOf(sync(record, ordered(now), engine, sequence)) == 0, what + "both alike: nothing to do");
         expect(record.findPlaylist(12)->members == now && notedOrder(record) == earlier, what + "the Sync takes the order");
+
+        // Engine did not get it: Seabass's own order, and no third one.
+        if (!twice) {
+            RekordboxBaseline halfway = read(ordered(earlier), 10);
+            Engine old = engineOf(ordered(Earlier));
+            save(halfway, ordered(earlier), ordered(now), 10, true, &old);
+            const auto rest = sync(halfway, ordered(now), old, 11);
+            expect(rest.conflicts.empty() && old["Set"].members == Turned && notedOrder(halfway) == earlier,
+                   what + "the rest of the save is still ticked");
+        }
 
         // rekordbox's own again.
         RekordboxBaseline theirs = record;
