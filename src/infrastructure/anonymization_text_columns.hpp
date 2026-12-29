@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <vector>
+
+// Which columns of a library's database may hold a text in an anonymized
+// export, and what it has to look like there (#598). The anonymizers take
+// out every other text and the check before the zip refuses one, so a
+// column that a newer Engine or rekordbox adds is one of those too, until
+// somebody has looked at it and put it on the list in the .cpp.
+//
+// A text is any value stored as text or as a blob, whatever its column was
+// declared as; numbers are not looked at.
+namespace seabass::infrastructure
+{
+
+enum class LibraryDatabase { Engine, OneLibrary };
+
+// Plain SQLite and SQLCipher do not fit into one translation unit, so the
+// database is handed in as what can be done with it. Both throw on an error.
+struct LibraryDatabaseAccess
+{
+    // Every row of `sql`, as text; a NULL as an empty one.
+    std::function<std::vector<std::vector<std::string>>(const std::string &sql, int columns)> rows;
+    std::function<void(const std::string &sql)> run;
+};
+
+// Takes out every text that may not stay: NULL where the column takes one,
+// else an empty text, and in a table nothing is known of the whole row.
+// Texts the anonymizers write themselves are left alone, so one they failed
+// to replace is found below rather than hidden here. Throws when a text
+// could not be taken out.
+void clearOtherTexts(LibraryDatabase kind, const LibraryDatabaseAccess &database);
+
+// "table.column" of every column with a text in it that may not stay.
+std::vector<std::string> columnsWithOtherTexts(LibraryDatabase kind, const LibraryDatabaseAccess &database);
+
+// The id of an Engine library in an export: the first is the library's own,
+// the others are those its tracks came from.
+std::string neutralLibraryId(std::size_t index);
+
+// Whether `value` reads as the id of a library that is not one of those.
+bool isRealLibraryId(const std::string &value);
+
+// Puts the ids above in place of an Engine library's own and of those of the
+// libraries its tracks and playlist entries came from. Two that were
+// different stay different. Returns the ids replaced, the first one's
+// replacement being neutralLibraryId(0) and so on.
+std::vector<std::string> replaceLibraryIds(const LibraryDatabaseAccess &engineDatabase);
+
+}  // namespace seabass::infrastructure

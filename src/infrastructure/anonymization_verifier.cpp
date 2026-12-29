@@ -18,7 +18,9 @@
 #include "infrastructure/anonymization_byte_sweep.hpp"
 #include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_placeholder.hpp"
+#include "infrastructure/engine/libdjinterop_engine_anonymizer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_anonymizer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -625,6 +627,43 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                  + e.what());
         }
     }
+
+    // --- The texts of both databases, column by column (#598). ---
+    //
+    // The readers above ask for the columns they know, and the bytes below
+    // show no single word and nothing of the encrypted file. Named by
+    // column, never by what is in it: the report goes wherever it is pasted.
+    const auto checkColumns = [&](const fs::path &database, const std::function<std::vector<std::string>()> &columns) {
+        std::error_code thereEc;
+        if (!fs::exists(database, thereEc) && !thereEc) {
+            return;
+        }
+        std::vector<std::string> found;
+        try {
+            found = columns();
+        } catch (const std::exception &) {
+            // Not what was thrown: it can name the folder this is in.
+            fail(shownPath(database) + " could not be looked through for names, so nobody can say what it still holds. "
+                 "Make the export again. If it says so again, please report it.");
+            return;
+        }
+        std::string listed;
+        for (const std::string &column : found) {
+            if (column == "OverviewData") {
+                fail(shownPath(database.parent_path() / column) + " still holds what an export should not: a folder named "
+                     "after the library. Please report it.");
+            } else {
+                listed += (listed.empty() ? "" : ", ") + column;
+            }
+        }
+        if (!listed.empty()) {
+            fail(shownPath(database) + " still holds what an export should not, in " + listed + ". Please report it.");
+        }
+    };
+    const fs::path oneLibraryFile = rekordboxRoot / "rekordbox" / "exportLibrary.db";
+    checkColumns(oneLibraryFile, [&] { return onelibrary::oneLibraryColumnsWithOtherTexts(pathToUtf8(oneLibraryFile)); });
+    checkColumns(engineRoot / "Database2" / "m.db",
+                 [&] { return engine::engineColumnsWithOtherTexts(pathToUtf8(engineRoot)); });
 
     // --- Raw bytes: everything the readers above structurally cannot see. ---
     if (auto stopped = walkTree(root, root, [&](const fs::directory_entry &entry) {

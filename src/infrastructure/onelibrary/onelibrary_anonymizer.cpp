@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "infrastructure/anonymization_placeholder.hpp"
+#include "infrastructure/anonymization_text_columns.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 
@@ -97,6 +98,25 @@ int renameDistinctValues(const SqlCipherDb &db, const std::string &table, const 
         ++changed;
     }
     return changed;
+}
+
+LibraryDatabaseAccess accessTo(const SqlCipherDb &db)
+{
+    LibraryDatabaseAccess access;
+    access.rows = [&db](const std::string &sql, int columns) {
+        std::vector<std::vector<std::string>> rows;
+        SqlCipherStatement stmt(db, sql);
+        while (stmt.step()) {
+            std::vector<std::string> row;
+            for (int i = 0; i < columns; ++i) {
+                row.push_back(stmt.columnIsNull(i) ? std::string() : stmt.columnText(i));
+            }
+            rows.push_back(std::move(row));
+        }
+        return rows;
+    };
+    access.run = [&db](const std::string &sql) { db.exec(sql); };
+    return access;
 }
 
 }  // namespace
@@ -250,6 +270,16 @@ OneLibraryAnonymizationResult anonymizeOneLibraryDatabase(const std::string &dbP
             db.exec("UPDATE image SET path = 'Artwork/removed.jpg'");
         }
 
+        // The number of a track in the rekordbox database it came from, the
+        // same in every export of one library. A 0 stays: a track Seabass
+        // added.
+        if (contentColumns.count("masterContentId")) {
+            db.exec("UPDATE content SET masterContentId = content_id WHERE masterContentId <> 0");
+        }
+
+        // --- everything no step above knows (#598) ---
+        clearOtherTexts(LibraryDatabase::OneLibrary, accessTo(db));
+
         db.exec("COMMIT");
         // Rebuilds the file so no scrubbed text survives in free pages.
         // Without it the old values sit in the database's own slack space
@@ -259,6 +289,21 @@ OneLibraryAnonymizationResult anonymizeOneLibraryDatabase(const std::string &dbP
         result.errorMessage = e.what();
     }
     return result;
+}
+
+std::vector<std::string> oneLibraryColumnsWithOtherTexts(const std::string &dbPath)
+{
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, dbPath, /*readOnly=*/true);
+    db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
+    std::vector<std::string> found = columnsWithOtherTexts(LibraryDatabase::OneLibrary, accessTo(db));
+    if (columnsOf(db, "content").count("masterContentId")) {
+        SqlCipherStatement stmt(db, "SELECT count(*) FROM content WHERE masterContentId NOT IN (0, content_id)");
+        if (stmt.step() && stmt.columnInt64(0) > 0) {
+            found.push_back("content.masterContentId");
+        }
+    }
+    return found;
 }
 
 }  // namespace seabass::infrastructure::onelibrary
