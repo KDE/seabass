@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <fstream>
+#include <utility>
+#include <chrono>
 #include <algorithm>
 #include <cassert>
 #include <filesystem>
@@ -294,6 +297,35 @@ int main()
         assert(left == 2);
         assert(mountPointStays ? fs::is_empty(f.target) : !fs::exists(f.target));
         std::cout << "case 2e (pulled while the extras go: the run ends as a pull) OK\n";
+    }
+
+    // ---- A program opens a counted database while the restore runs (#631): it stays with its new log ----
+    for (const std::string log : {"old.db-wal", "old.db-journal"}) {
+        Fixture f("new_log");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = f.target;
+        restore.targetLabel = "SOURCE";
+        restore.exact = true;
+        const fs::path old = f.target / "Old";
+        writeFile(old / "old.db", "counted", 1'700'000'100);
+        writeFile(old / "notes.txt", "counted", 1'700'000'100);
+        restore.confirmedExtras = RestoreStickBackup::preview(restore).extrasSeen;
+        bool opened = false;
+        restore.onProgress = [&](const RestoreProgress &progress) {
+            if (progress.phase == RestoreProgress::Phase::Writing && !std::exchange(opened, true)) {
+                writeFile(old / log, "written while it ran", 1'700'000'400);
+            }
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(restore);
+        assert(opened && summary.status == RestoreSummary::Status::Restored);
+        assert(readFile(old / "old.db") == "counted" && readFile(old / log) == "written while it ran");
+        assert(!fs::exists(old / "notes.txt") && summary.extrasRemoved == 1);
+        assert(std::count(summary.warnings.begin(), summary.warnings.end(),
+                          "Old/old.db and Old/" + log + " were kept: a program wrote to them while the restore ran. "
+                          "Remove both by hand if they should go") == 1);
+        std::cout << "case (a database with a new log is kept whole) OK\n";
     }
 
     // ---- Cancel during the backup step: partial backup kept, target untouched ----

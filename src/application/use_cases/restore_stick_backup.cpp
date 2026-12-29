@@ -2450,6 +2450,45 @@ std::set<std::string> setsWritten(const RestorePlan &plan, const std::set<std::s
     return mains;
 }
 
+// A counted file that is another one by the time it would go.
+std::string keptAsChanged(const std::string &extra)
+{
+    for (const std::string_view log : {"-wal", "-journal"}) {
+        if (extra.ends_with(log)) {
+            return extra.substr(0, extra.size() - log.size()) + " and " + extra
+                   + " were kept: a program wrote to them while the restore ran. Remove both by hand if they should go";
+        }
+    }
+    return extra + " was kept: it changed while the restore ran. Remove it by hand if it should go";
+}
+
+// The logs beside the databases among `extras` that are not among them: a
+// program opened the database since. What it wrote is in the log, and the
+// database itself keeps its size and time.
+std::vector<std::string> newLogsBeside(const fs::path &targetRoot, const std::vector<std::string> &extras)
+{
+    std::set<std::string> known;
+    for (const std::string &extra : extras) {
+        known.insert(normalizedPathKey(extra));
+    }
+    std::vector<std::string> logs;
+    for (const std::string &extra : extras) {
+        if (!normalizedPathKey(extra).ends_with(".db")) {
+            continue;
+        }
+        for (const char *suffix : {"-wal", "-journal"}) {
+            const std::string log = extra + suffix;
+            std::error_code ec;
+            if (known.count(normalizedPathKey(log)) == 0
+                && fs::symlink_status(longPathSafe(targetRoot / seabass::pathFromUtf8(log)), ec).type()
+                       != fs::file_type::not_found) {
+                logs.push_back(log);
+            }
+        }
+    }
+    return logs;
+}
+
 // How many files of `extras` the person did not see when they confirmed: one
 // that came since, or whose size or time is another now. A folder is not
 // counted, only what is in it, and a file that went since is no loss.
@@ -3933,11 +3972,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                         }
                     }
                     databases.insert(database);
-                    summary.warnings.push_back(extra + " was kept: it changed while the restore ran. Remove it by hand "
-                                                       "if it should go");
+                    summary.warnings.push_back(keptAsChanged(extra));
                 }
             }
-            if (!changed.empty()) {
+            for (const std::string &log : newLogsBeside(options.targetRoot, extras)) {
+                databases.insert(log.substr(0, log.rfind('-')));
+                summary.warnings.push_back(keptAsChanged(log));
+            }
+            if (!databases.empty()) {
                 const std::vector<std::string> before = extras;
                 std::erase_if(extras, [&changed](const std::string &extra) { return changed.count(extra) != 0; });
                 dropSetsFromExtras(extras, databases);
