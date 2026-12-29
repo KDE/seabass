@@ -20,6 +20,7 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/no_replace_rename.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_file_writer.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
@@ -136,6 +137,36 @@ int main()
         assert(!result.copied && result.error.find("another program changed its temporary file") != std::string::npos);
         assert(!fs::exists(stick / "Contents" / "swapped.mp3"));
         std::cout << "case 1b (a folder at the temporary name does not become the song) OK\n";
+    }
+
+    // 1c. A file another program puts at the song's name after the last look
+    //     at it, right before the rename: not replaced, whichever way the
+    //     filesystem lets the file be renamed (#583).
+    {
+        using seabass::infrastructure::NoReplaceRenameWays;
+        write(computer / "raced.mp3", pattern(700));
+        const fs::path destination = stick / "Contents" / "raced.mp3";
+        for (const auto ways : {NoReplaceRenameWays::All, NoReplaceRenameWays::WithoutAtomicRename,
+                                NoReplaceRenameWays::CheckThenRenameOnly}) {
+            fs::remove(destination);
+            bool raced = false;
+            seabass::infrastructure::setNoReplaceRenameWaysForTests(ways);
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = [&](const fs::path &) {
+                write(destination, "someone's");
+                raced = true;
+            };
+            const FileCopyResult result = copyFileVerified(computer / "raced.mp3", destination, {});
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+            seabass::infrastructure::setNoReplaceRenameWaysForTests(NoReplaceRenameWays::All);
+            assert(raced && "the file came while the copy was made");
+            assert(read(destination) == "someone's" && "the other program's file is not replaced");
+            assert(!result.copied && result.error.find("not replaced") != std::string::npos);
+            fs::path temp = destination;
+            temp += ImportTempSuffix;
+            assert(!fs::exists(temp) && "the copy's temporary file is gone");
+        }
+        fs::remove(destination);
+        std::cout << "case 1c (a file that comes right before the rename is not replaced) OK\n";
     }
 
     // 2. A file that is there is never replaced, and is as it was.

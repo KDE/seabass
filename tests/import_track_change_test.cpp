@@ -45,6 +45,9 @@
 //    put right goes in, its copy's analysis files naming the place it has
 //    now; the other stick's are not written. With both spellings two files
 //    there it is refused.
+// 24. (#583) a file another program puts in a song's place while the save
+//    runs, before Seabass's own or over it, is still there after the save
+//    went back, for a song copied by the save and (13d) copied ahead.
 
 #include <algorithm>
 #include <cassert>
@@ -1220,16 +1223,17 @@ int main(int argc, char **argv)
                 assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
             }
             infrastructure::drainDeferredCloses();
-            // Nothing else writes the stick during a save (its write
-            // lock), so the rollback takes back the name it found free:
-            // what was put there meanwhile is not asked about here.
+            // The write lock keeps other Seabasses away, not a file manager
+            // or a sync program: its file stays (#583).
+            assert(fs::exists(taken) && testing::fileBytes(taken) == "someone's"
+                   && "the other program's file is still there");
             std::vector<std::string> left;
             if (fs::exists(folder)) {
                 for (const auto &entry : fs::directory_iterator(folder)) {
                     left.push_back(pathToUtf8(entry.path().filename()));
                 }
             }
-            assert((left.empty() || left == std::vector<std::string>{"two.flac"}) && "no waiting file is left");
+            assert(left == std::vector<std::string>{"two.flac"} && "no waiting file is left");
             fs::remove_all(folder);
             std::cout << "case 13d (a place taken at the rename fails the save; no waiting file is left after it) OK\n";
         }
@@ -2472,6 +2476,47 @@ int main(int argc, char **argv)
             assert(!done.saved.notes.filter(QStringLiteral("a player saved cue points for it")).isEmpty() && "said");
             std::cout << "case 23d (a player's file with a grid and a cue: kept, the track in without analysis files, said) OK\n";
         }
+    }
+
+    // 24. The second song's place is taken while it is copied, and the first
+    //     song, in place already, is replaced by another file.
+    {
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_raced");
+        const RemovedAfterwards stickGoes{stick.root};
+        testing::levelImportCounter(stick);
+        const Counts before = countsOf(stick);
+        const fs::path folder = stick.root / "Contents" / "Hand Built" / "Raced";
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        for (const char *name : {"kept.flac", "one.flac", "two.flac"}) {
+            changes.push_back(std::make_shared<ImportTrackChange>(
+                pathToUtf8(source), pathToQString(stick.root), stick.pioneerPath(), stick.enginePath(),
+                description(std::string("/Contents/Hand Built/Raced/") + name), AllThree, 3));
+        }
+        int copying = 0;
+        const SaveLoopResult saved = [&] {
+            application::CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(),
+                            [&](const QString &text) {
+                                if (text.startsWith(QStringLiteral("Copying")) && ++copying == 3) {
+                                    std::ofstream(folder / "one.flac", std::ios::binary | std::ios::trunc) << "someone's one";
+                                    std::ofstream(folder / "two.flac", std::ios::binary) << "someone's two";
+                                }
+                            },
+                            stick.pioneerPath(), stick.enginePath());
+            return runSaveLoop(changes, ctx);
+        }();
+        infrastructure::drainDeferredCloses();
+        if (copying != 3 || !saved.error.contains(QStringLiteral("not replaced"))) {
+            std::cerr << "24: " << copying << " copies, " << saved.error.toStdString() << "\n";
+        }
+        assert(copying == 3 && saved.error.contains(QStringLiteral("not replaced")) && saved.appliedIds.isEmpty());
+        assert(!fs::exists(folder / "kept.flac") && "Seabass's own copy goes with the save");
+        assert(fs::exists(folder / "two.flac") && testing::fileBytes(folder / "two.flac") == "someone's two"
+               && "the file in the way of the copy is still there");
+        assert(fs::exists(folder / "one.flac") && testing::fileBytes(folder / "one.flac") == "someone's one"
+               && "and so is the one put over a song of this save");
+        assert(countsOf(stick) == before && saved.rolledBack);
+        std::cout << "case 24 (another program's files in the songs' places stay when the save goes back) OK\n";
     }
 
     std::cout << "import_track_change_test: all cases passed\n";
