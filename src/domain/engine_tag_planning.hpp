@@ -134,6 +134,8 @@ bool isTagItemKey(const std::string &key);
 // "12 tracks added, 3 taken out". For a list and the command line.
 std::string tagShown(const MyTagName &tag);
 std::string tagEditSummary(const TagEdit &edit);
+// It takes something out of Engine: none of "All the safe ones" (#570).
+bool tagTakesOut(const TagEdit &edit);
 
 // Adds the tags' rows, questions and Engine's own to `proposal`. `declined`:
 // the record's (RekordboxBaseline::declined). `rekordboxTracksMissing`: the

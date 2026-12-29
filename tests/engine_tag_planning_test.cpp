@@ -548,8 +548,31 @@ void declinedBefore()
     require(stick.plan().empty() && stick.plan().declinedBefore == 1
                 && stick.plan().declinedSuppressed == std::vector<std::string>{tagItemKey(House)},
             "9: left out");
+
+    // Left out it is counted as such, and shown again on request (#570).
+    EngineUpdateInput in;
+    in.tags = std::make_shared<const TagPlanInput>(stick.input());
+    in.baseline.emplace();
+    in.baseline->declined = stick.declined;
+    const auto kept = EngineUpdatePlanner::plan(in);
+    require(kept.tags.empty() && kept.keptOut == std::vector<std::string>{tagItemKey(House)} && keptOutCount(kept.keptOut) == 1,
+            "9: one row left out");
+    in.baseline = offeringAgain(*in.baseline, kept.keptOut);
+    const auto shown = EngineUpdatePlanner::plan(in);
+    require(shown.tags.size() == 1 && shown.keptOut.empty() && shown.declinedBefore == 0
+                && shown.tags[0].header.rekordboxState == stick.declined.at(tagItemKey(House)),
+            "9: shown again, as it was left out");
+
     stick.rekordbox["b"] = {11};
     require(stick.plan().tags.size() == 1, "9: offered again once the tag changed");
+    require(!tagTakesOut(proposal.tags[0]) && tagTakesOut(stick.plan().tags[0]), "9: and taking a track out is none of the safe ones");
+
+    // A question answered with Engine's side is no row left out.
+    stick = synced();
+    stick.engine.erase(House);
+    const auto asked = stick.plan();
+    stick.declined[asked.conflicts.at(0).header.key] = asked.conflicts[0].header.rekordboxState;
+    require(stick.plan().declinedBefore == 1 && stick.plan().keptOut.empty(), "9: an answer");
 }
 
 void written()
@@ -558,6 +581,8 @@ void written()
     stick.rekordbox = {{"a", {10}}, {"b", {11}}};
     stick.notInEngine = {"a"};
     const auto proposal = stick.plan();
+    require(tagEditSummary(proposal.tags.at(0)) == "new playlist, 1 track added (1 only if ticked under new tracks too)",
+            "10: as shown: " + tagEditSummary(proposal.tags[0]));
     std::vector<const TagEdit *> all;
     for (const auto &edit : proposal.tags) {
         all.push_back(&edit);

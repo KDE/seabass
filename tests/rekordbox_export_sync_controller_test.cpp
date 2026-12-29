@@ -2489,6 +2489,14 @@ void testMyTagRows()
     assert(model.checkedCount() == 0);
     model.setIncluded(0, true);
     assert(model.checkedCount() == 3 && "they come back with what they waited for");
+
+    // Left out (#570): not ticked, and not brought back by what it needs.
+    assert(model.setKeptOut(1, true));
+    assert(model.rows()[1].keptOut && !model.rows()[1].included && !model.rows()[2].included);
+    model.setIncluded(0, false);
+    model.setIncluded(0, true);
+    assert(!model.rows()[1].included && !model.rows()[2].included && model.checkedCount() == 1);
+    assert(model.setKeptOut(1, false) && !model.rows()[1].keptOut);
 }
 
 // Tracks offered unticked, two of them in a new playlist in a new folder and

@@ -162,6 +162,11 @@ std::string tagShown(const MyTagName &tag)
     return "My Tags/" + tag.category + (tag.name.empty() ? std::string() : "/" + tag.name);
 }
 
+bool tagTakesOut(const TagEdit &edit)
+{
+    return edit.deletes || !edit.remove.empty() || std::any_of(edit.folderOf.begin(), edit.folderOf.end(), tagTakesOut);
+}
+
 std::string tagEditSummary(const TagEdit &edit)
 {
     if (!edit.folderOf.empty() && edit.deletes) {
@@ -192,6 +197,10 @@ std::string tagEditSummary(const TagEdit &edit)
     }
     if (!edit.add.empty()) {
         say(counted(edit.add.size(), "track") + " added");
+        const auto waiting = std::count_if(edit.add.begin(), edit.add.end(), [](const TagMember &m) { return m.newInEngine; });
+        if (waiting > 0) {
+            what += " (" + std::to_string(waiting) + " only if ticked under new tracks too)";
+        }
     }
     if (!edit.remove.empty()) {
         say(counted(edit.remove.size(), "track") + " taken out");
@@ -579,6 +588,9 @@ private:
         if (declined != m_declined.end() && declined->second == edit.header.rekordboxState) {
             m_proposal.declinedSuppressed.push_back(edit.header.key);
             ++m_proposal.declinedBefore;
+            if (!ask) {
+                m_proposal.keptOut.push_back(edit.header.key);
+            }
             return;
         }
         edit.header.checkedByDefault = true;
