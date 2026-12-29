@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import SeabassGui
+import "common/FileName.js" as FileName
 import "common/SaveSummary.js" as SaveSummary
 
 Page {
@@ -73,7 +74,8 @@ Page {
         var lines = [];
         for (var i = 0; i < tracks.length; i++) {
             var t = tracks[i];
-            var label = t.filePath && t.filePath.length > 0 ? t.filePath.split("/").pop() : ("Copy " + (i + 1));  // path-ok: the file name of a copy
+            var label = t.filePath && t.filePath.length > 0
+                ? FileName.fileNameOf(t.filePath, Qt.platform.os === "windows") : ("Copy " + (i + 1));
             lines.push(label + ": " + root.cueSummary(t));
         }
         return lines.join("\n");

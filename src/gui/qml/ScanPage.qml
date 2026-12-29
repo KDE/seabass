@@ -8,6 +8,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import SeabassGui
+import "common/FileName.js" as FileName
 import "common/OtherSticks.js" as OtherSticks
 import "common/SaveSummary.js" as SaveSummary
 
@@ -5459,7 +5460,7 @@ Page {
         setGenreDialog.wholeLibrary = false;
         setGenreDialog.refusal = "";
         setGenreDialog.trackName = (row.title ?? "").length > 0 ? row.title
-            : row.filePath.slice(row.filePath.lastIndexOf("/") + 1); // path-ok: a file path, shown for a track without a title
+            : FileName.fileNameOf(row.filePath, Qt.platform.os === "windows");
         setGenreDialog.open();
     }
     // Several selected tracks (#564), those of the `selected` that can have

@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import SeabassGui
+import "common/FileName.js" as FileName
 
 // Export Playlist to Another Stick (#347), from Browse's playlist menu:
 // one playlist of the stick in hand (A) onto another stick (B), in A's
@@ -89,8 +90,7 @@ Page {
         return (bytes / (1000 * 1000 * 1000)).toFixed(2) + " GB";
     }
     function fileName(path) {
-        const at = path.lastIndexOf("/"); // path-ok: file path
-        return at < 0 ? path : path.substring(at + 1);
+        return FileName.fileNameOf(path, Qt.platform.os === "windows");
     }
     function trackText(row) {
         const title = row.title.length > 0 ? row.title : root.fileName(row.sourceFile);

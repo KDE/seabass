@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import SeabassGui
+import "common/FileName.js" as FileName
 
 // Writes a de-identified, structurally-real copy of one or both real
 // libraries as a single zip file: for regenerating this project's own
@@ -450,9 +451,7 @@ Page {
                 acceptText: "Show in Folder"
                 rejectText: "Close"
                 onAccepted: {
-                    const lastSlash = controller.outputZipPath.lastIndexOf("/");  // path-ok: the folder of the exported zip file
-                    const folder = lastSlash >= 0
-                        ? controller.outputZipPath.substring(0, lastSlash) : controller.outputZipPath;
+                    const folder = FileName.folderOf(controller.outputZipPath, Qt.platform.os === "windows");
                     Qt.openUrlExternally(appSettingsController.toLocalFileUrl(folder));
                 }
             }

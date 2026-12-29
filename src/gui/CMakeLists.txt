@@ -107,6 +107,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/HealthCheckPage.qml
     qml/common/HomeIcon.qml
     qml/common/CoverUrl.js
+    qml/common/FileName.js
     qml/common/RowWaveformUrl.js
     qml/common/HomeModel.js
     qml/common/OtherSticks.js
