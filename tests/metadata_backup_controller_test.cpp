@@ -168,10 +168,12 @@ int records(const std::string &library = {})
 }
 
 // The stick's catalogs folded into files, as the controller reads them.
-std::vector<domain::Track> tracksOf(const fs::path &root)
+std::vector<domain::Track> tracksOf(const fs::path &root, bool withCues = false)
 {
     application::CancellationToken cancel;
-    const auto read = gui::readAllStickCatalogTracks(pathToUtf8(root / "PIONEER"), cancel);
+    const std::string pioneer = pathToUtf8(root / "PIONEER");
+    const auto read = withCues ? gui::readAllStickCatalogs(pioneer, application::NullProgressReporter::instance(), cancel)
+                               : gui::readAllStickCatalogTracks(pioneer, cancel);
     std::vector<domain::Track> rows;
     for (const auto *catalog : {&read.catalogs.rekordbox, &read.catalogs.oneLibrary, &read.catalogs.engine}) {
         if (*catalog) {
@@ -1693,7 +1695,7 @@ int main(int argc, char **argv)
             said.clear();
             testing::dateLibraryBack(root);
             const std::int64_t libraryAt = gui::catalogsLastModified(libraryPath.toStdString());
-            const auto tracks = tracksOf(root);
+            const auto tracks = tracksOf(root, /*withCues=*/true);
             std::int64_t rowId = 0;
             fs::path dat;
             std::string named;
@@ -1717,6 +1719,9 @@ int main(int argc, char **argv)
                 }
             }
             check(rowId != 0 && libraryAt > 0, "17: a track with rekordbox's cues, on a stick of known date");
+            if (rowId == 0) {
+                return 1;  // no file to date below
+            }
             const auto inStore = [&](const std::string &sql) {
                 const bool ok = sqlite3_open(pathToUtf8(storePath).c_str(), &handle) == SQLITE_OK
                     && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
