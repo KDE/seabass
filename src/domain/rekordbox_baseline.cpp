@@ -2139,8 +2139,9 @@ class Agreement
 {
 public:
     Agreement(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
-              const EngineAfterSave &engine, const std::set<std::string> &held)
+              const EngineAfterSave &engine, const std::set<std::string> &held, const RekordboxBaseline &exported)
         : m_record(record)
+        , m_exported(exported)
         , m_before(before)
         , m_after(after)
         , m_engine(engine)
@@ -2524,7 +2525,9 @@ private:
             BaselinePlaylist *mine = recorded(playlist->id);
             const auto noteRename = [&] {
                 if (was && placeOf(m_before, *was) != PlaylistPlace{playlist->parentId, title}) {
-                    noteRenamedHere(m_record, playlist->id, m_after.pdbSequence, placeOf(m_before, *was),
+                    const BaselinePlaylist *exported = m_exported.findPlaylist(playlist->id);
+                    noteRenamedHere(m_record, playlist->id, m_before.pdbSequence, m_after.pdbSequence,
+                                    exported ? placeOf(m_exported, *exported) : placeOf(m_before, *was),
                                     {playlist->parentId, title});
                 }
             };
@@ -2783,6 +2786,7 @@ private:
     }
 
     RekordboxBaseline &m_record;
+    const RekordboxBaseline &m_exported;  // m_before with rekordbox's own names (#562)
     const RekordboxBaseline &m_before;
     const RekordboxBaseline &m_after;
     const EngineAfterSave &m_engine;
@@ -2826,7 +2830,8 @@ AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &b
         nameAsHere(afterHere, record, others);
     }
     AdoptedChanges changes =
-        Agreement(record, renames ? beforeHere : before, renames ? afterHere : after, engine, held).run();
+        Agreement(record, renames ? beforeHere : before, renames ? afterHere : after, engine, held, before)
+            .run();
     pruneItemOrigins(record);
     if (before.pdbSequence != after.pdbSequence) {
         followOwnSave(record, before.pdbSequence, after.pdbSequence);

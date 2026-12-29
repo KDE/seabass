@@ -92,8 +92,8 @@ bool stillAsLeftHere(std::uint64_t noted, const RekordboxBaseline &previous, con
 
 void writeNote(RekordboxBaseline &record, std::uint32_t id, const RenamedHere &note)
 {
-    record.declined[renamedHereKey(id)] =
-        std::to_string(note.pdbSequence) + " " + std::to_string(note.was.parentId) + " " + note.was.title;
+    record.declined[renamedHereKey(id)] = std::to_string(note.pdbSequence) + " " + std::to_string(note.was.parentId)
+        + (note.unsure ? "? " : " ") + note.was.title;
 }
 
 // Those of `list` that `in` has.
@@ -156,22 +156,28 @@ std::optional<RenamedHere> renamedHere(const RekordboxBaseline &record, std::uin
     if (space == std::string_view::npos || space + 1 == text->was.size()) {
         return std::nullopt;
     }
-    const auto parentId = numberIn<std::uint32_t>(text->was.substr(0, space));
+    std::string_view parent = text->was.substr(0, space);
+    const bool unsure = parent.ends_with('?');
+    parent.remove_suffix(unsure ? 1 : 0);
+    const auto parentId = numberIn<std::uint32_t>(parent);
     if (!parentId) {
         return std::nullopt;
     }
-    return RenamedHere{text->pdbSequence, {*parentId, std::string(text->was.substr(space + 1))}};
+    return RenamedHere{text->pdbSequence, {*parentId, std::string(text->was.substr(space + 1))}, unsure};
 }
 
-void noteRenamedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t pdbSequence, const PlaylistPlace &was,
-                     const PlaylistPlace &is)
+void noteRenamedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t sequenceBefore,
+                     std::uint64_t sequenceAfter, const PlaylistPlace &was, const PlaylistPlace &is)
 {
     const auto noted = renamedHere(record, id);
-    if ((noted ? noted->was : was) == is) {
+    // Whether rekordbox may have `was` too by now, and not only the noted one.
+    const bool unsure = noted && was != noted->was && (noted->unsure || noted->pdbSequence != sequenceBefore);
+    const PlaylistPlace earlier = noted && !(unsure && noted->was == is) ? noted->was : was;
+    if (earlier == is) {
         record.declined.erase(renamedHereKey(id));
         return;
     }
-    writeNote(record, id, {pdbSequence, noted ? noted->was : was});
+    writeNote(record, id, {sequenceAfter, earlier, unsure && earlier == noted->was});
 }
 
 void followOwnSave(RekordboxBaseline &record, std::uint64_t before, std::uint64_t after)
@@ -196,12 +202,27 @@ bool keepsNameOfBefore(const RekordboxBaseline &tree, const RekordboxBaseline &r
         && placeOf(record, *mine) != note->was;
 }
 
+bool nameUnsure(const RekordboxBaseline &tree, const RekordboxBaseline &record, std::uint32_t id)
+{
+    const auto note = renamedHere(record, id);
+    const BaselinePlaylist *theirs = tree.findPlaylist(id);
+    const BaselinePlaylist *mine = record.findPlaylist(id);
+    return note && note->unsure && theirs && mine && theirs->folder == mine->folder
+        && placeOf(tree, *theirs) != placeOf(record, *mine);
+}
+
+bool asksAboutName(const RekordboxBaseline &tree, const RekordboxBaseline &record, std::uint32_t id)
+{
+    return nameUnsure(tree, record, id)
+        && (!record.declined.contains(playlistItemKey(id)) || !keepsNameOfBefore(tree, record, id));
+}
+
 std::set<std::uint32_t> nameAsHere(RekordboxBaseline &rekordbox, const RekordboxBaseline &record,
                                    const std::set<std::uint32_t> &notThese)
 {
     std::set<std::uint32_t> placed;
     for (const std::uint32_t id : notedIds(record)) {
-        if (!notThese.contains(id) && keepsNameOfBefore(rekordbox, record, id)) {
+        if (!notThese.contains(id) && (keepsNameOfBefore(rekordbox, record, id) || nameUnsure(rekordbox, record, id))) {
             placed.insert(id);
         }
     }
@@ -311,7 +332,7 @@ void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous
         return;
     }
     for (const std::uint32_t id : notedIds(*previous)) {
-        const auto note = renamedHere(*previous, id);
+        auto note = renamedHere(*previous, id);
         const BaselinePlaylist *recorded = next.findPlaylist(id);
         const BaselinePlaylist *before = previous->findPlaylist(id);
         if (!note || !recorded || !before || placeOf(next, *recorded) == note->was) {
@@ -319,9 +340,24 @@ void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous
         }
         if (const BaselinePlaylist *theirs = rekordbox.findPlaylist(id)) {
             const PlaylistPlace place = placeOf(rekordbox, *theirs);
-            const bool asLeftHere = place == placeOf(*previous, *before)
-                && stillAsLeftHere(note->pdbSequence, *previous, rekordbox);
-            if (place != note->was && !asLeftHere) {
+            if (place == placeOf(*previous, *before)) {
+                // One name in both: Seabass's own writing, or by a higher
+                // number maybe a rename made in rekordbox too.
+                note->unsure = note->unsure || !stillAsLeftHere(note->pdbSequence, *previous, rekordbox);
+            } else if (place != note->was) {
+                if (!note->unsure || placeOf(next, *recorded) == place) {
+                    continue;
+                }
+                // A third name that the record did not take: that one from now
+                // on. An answer about the one before does not go for it.
+                note->was = place;
+                const std::string key = playlistItemKey(id);
+                const auto earlier = previous->declined.find(key);
+                if (const auto now = next.declined.find(key); now != next.declined.end()
+                    && earlier != previous->declined.end() && now->second == earlier->second) {
+                    next.declined.erase(now);
+                }
+                writeNote(next, id, *note);
                 continue;
             }
         }

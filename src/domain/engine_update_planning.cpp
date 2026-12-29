@@ -873,9 +873,11 @@ private:
             const BaselinePlaylist *b = base->findPlaylist(playlist.id);
             if (b && inEngine.count(playlist.path) && !inEngine.count(b->path)) {
                 back.insert(playlist.id);
-                if (keepsNameOfBefore(now, *base, playlist.id)) {
+                if (keepsNameOfBefore(now, *base, playlist.id) || nameUnsure(now, *base, playlist.id)) {
                     out.namedBack.push_back(playlistItemKey(playlist.id));
                 }
+            } else if (asksAboutName(now, *base, playlist.id)) {
+                back.insert(playlist.id);
             }
         }
         namedAsHere = nameAsHere(now, *base, back);
@@ -2959,7 +2961,8 @@ private:
             const bool ownChange = b
                 && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId
                     || (folderStays && pathAfterRenames(*b) != r.path));
-            const bool nameOfBefore = b && ownChange && keepsNameOfBefore(now, *base, r.id);
+            const bool nameAsked = b && ownChange && asksAboutName(now, *base, r.id);
+            const bool nameOfBefore = b && ownChange && (nameAsked || keepsNameOfBefore(now, *base, r.id));
             const bool unsureWhich = !nameOfBefore && b && (b->path != r.path || comesBack) && countOf(*b) == 1 && !b->folder
                 && !r.folder && ownChange && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
@@ -2995,7 +2998,8 @@ private:
                     // DJ's own, or this one as 1.0.5 wrote it. Asked, and
                     // its tracks and their order wait for the answer. So is
                     // a name Seabass changed that rekordbox still has as it
-                    // was (#562): the export says nothing about it.
+                    // was (#562): the export says nothing about it. Or may
+                    // say something, after both had the new one.
                     const EnginePlaylistInfo *other = titledOtherThanRecorded(*b);
                     if (other || nameOfBefore) {
                         const std::string what = r.folder ? "folder" : "playlist";
@@ -3008,6 +3012,10 @@ private:
                                     + " has a " + what + " " + quoted(other->titles.back()) + " " + placeOf(other->titles)
                                     + " that reads the same; Seabass cannot tell whether it is the renamed one or one of "
                                       "your own"
+                            : nameAsked
+                                ? "You " + std::string(recordedLeaf(*b) == ownLeaf(r) ? "moved" : "renamed") + " this " + what
+                                    + " in Seabass to " + quoted(b->path) + ", and rekordbox has it as " + quoted(r.path)
+                                    + " now. Seabass cannot tell whether that is its earlier name or a change made there"
                                   : "You " + std::string(recordedLeaf(*b) == ownLeaf(r) ? "moved" : "renamed") + " this "
                                     + what + " in Seabass to " + quoted(b->path) + "; rekordbox still has it as "
                                     + quoted(r.path) + ". Change it in rekordbox too, and this is not asked again",

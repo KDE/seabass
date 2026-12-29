@@ -266,7 +266,7 @@ Written applyTicked(const EngineUpdateProposal &p, Engine &engine, const std::se
             out.applied.insert(row.header.key);
         }
     };
-    each(p.playlistsToRename, [&](const PlaylistRename &rename) {
+    const auto renameIt = [&](const PlaylistRename &rename) {
         assert(engine.contains(rename.fromPath) && !engine.contains(rename.toPath));
         Engine moved;
         for (const auto &[path, node] : engine) {
@@ -274,7 +274,8 @@ Written applyTicked(const EngineUpdateProposal &p, Engine &engine, const std::se
             moved[with ? rename.toPath + path.substr(rename.fromPath.size()) : path] = node;
         }
         engine = moved;
-    });
+    };
+    each(p.playlistsToRename, renameIt);
     each(p.playlistsToCreate, [&](const PlaylistCreate &create) {
         expect(!engine.contains(create.path), "created twice: " + create.path);
         engine[create.path] = {create.folder, {}};
@@ -284,7 +285,11 @@ Written applyTicked(const EngineUpdateProposal &p, Engine &engine, const std::se
     for (const auto &conflict : p.conflicts) {
         if (answered.contains(conflict.header.key)) {
             for (const auto &edit : conflict.rekordboxChoice) {
-                edits.push_back(std::get<MembershipEdit>(edit));
+                if (const auto *rename = std::get_if<PlaylistRename>(&edit)) {
+                    renameIt(*rename);
+                } else {
+                    edits.push_back(std::get<MembershipEdit>(edit));
+                }
             }
             out.applied.insert(conflict.header.key);
         }
@@ -461,9 +466,10 @@ void testNothingTicked()
                "so does the record" + at + ": " + pathIn(record, 12) + ", " + noted(record, 12));
     }
 
-    // Renamed in rekordbox too: both names agree, and the note is done with.
+    // One name in both, by a number that is not Seabass's: still noted, as a
+    // player raises it too.
     sync(record, renamed, engine, 30);
-    expect(noted(record, 12) == "(none)", "one name in both: " + noted(record, 12));
+    expect(noted(record, 12) == "0 Old" && renamedHere(record, 12)->unsure, "one name in both: " + noted(record, 12));
 
     // rekordbox has a third name: a rename made there, offered and ticked.
     record = read(Old, 10);
@@ -529,6 +535,119 @@ void testRenamedBeforeTheSync()
     sync(record, renamed, engine, 22);
     expect(noted(record, 12) == "0 Old", "exported, renamed, saved again, synced: " + noted(record, 12));
     expect(!ticksARename(sync(record, Old, engine, 30)) && engine.contains("New"), "and the old name is not ticked");
+}
+
+// The one question about the name of `id`, naming both, and nothing else.
+void expectNameAsked(const EngineUpdateProposal &p, std::uint32_t id, const std::string &ours, const std::string &theirs,
+                     const std::string &what)
+{
+    expect(p.playlistsToRename.empty() && p.playlistsToCreate.empty() && p.playlistsToDelete.empty() && p.membership.empty()
+               && p.engineOwnKept.empty(),
+           what + ": nothing ticked");
+    expect(p.conflicts.size() == 1 && p.conflicts[0].header.key == playlistItemKey(id)
+               && !p.conflicts[0].header.checkedByDefault && p.conflicts[0].rekordboxChoice.size() == 1
+               && p.conflicts[0].header.reasonText.find("\"" + ours + "\"") != std::string::npos
+               && p.conflicts[0].header.reasonText.find("\"" + theirs + "\"") != std::string::npos,
+           what + ": one question with both names");
+}
+
+// Both have the new name, and then rekordbox has another. Under 15 only a
+// player raised export.pdb's number and rekordbox never had the new name;
+// under 16 it was renamed there too, and then renamed back. The stick is the
+// same either way, so it is asked.
+void testNameAfterAPlayersVisit()
+{
+    const std::string key = "playlist:12";
+    const Lists renamed = with(Old, 12, 0, "New");
+    const Lists third = with(Old, 12, 0, "Third");
+    for (const std::uint64_t visit : {15, 16}) {
+        RekordboxBaseline record = read(Old, 10);
+        save(record, Old, renamed, 10);
+        Engine engine = engineOf(renamed);
+        expect(sync(record, renamed, engine, visit).empty(), "one name in both: nothing to do");
+        for (const std::uint64_t sequence : {20, 21}) {
+            expectNameAsked(sync(record, Old, engine, sequence), 12, "New", "Old", "the old name again");
+            expect(engine == engineOf(renamed) && pathIn(record, 12) == "New", "left open: Engine and the record keep theirs");
+        }
+
+        RekordboxBaseline given = record;
+        Engine its = engine;
+        sync(given, Old, its, 22, {}, {key});
+        expect(its == engineOf(Old) && pathIn(given, 12) == "Old" && noted(given, 12) == "(none)", "rekordbox's name taken");
+        expect(planOf(Old, its, given, 23).empty(), "and nothing is left");
+        expect(ticksARename(planOf(third, its, given, 24)), "a rename after that is ticked as ever");
+
+        // Kept: also with what rekordbox puts in, which arrives.
+        sync(record, Old, engine, 22, {key});
+        expect(planOf(Old, engine, record, 23).empty(), "kept: not asked again");
+        Lists more = Old;
+        more[0].members = {"a.mp3", "b.mp3", "d.mp3"};
+        const auto added = sync(record, more, engine, 24);
+        expect(added.conflicts.empty() && added.membership.size() == 1 && engine["New"].members == more[0].members,
+               "kept: a track put in arrives");
+        // Seen under the new name once more, the answer still holds.
+        Lists again = more;
+        again[0].title = "New";
+        sync(record, again, engine, 25);
+        expect(planOf(more, engine, record, 26).empty(), "kept: over a player's visit too");
+
+        // A third name is asked about, and an answer goes for that one.
+        Lists thirdMore = more;
+        thirdMore[0].title = "Third";
+        for (const std::uint64_t sequence : {30, 31}) {
+            expectNameAsked(sync(record, thirdMore, engine, sequence), 12, "New", "Third", "a third name");
+            expect(pathIn(record, 12) == "New" && engine.contains("New"), "a third name: Engine's stays");
+        }
+        sync(record, thirdMore, engine, 32, {key});
+        expect(planOf(thirdMore, engine, record, 33).empty(), "kept over the third name");
+        expectNameAsked(planOf(more, engine, record, 34), 12, "New", "Old", "and then the first one");
+    }
+}
+
+void testFolderAfterAPlayersVisit()
+{
+    const Lists renamed = with(Old, 20, 0, "Crate");
+    RekordboxBaseline record = read(Old, 10);
+    save(record, Old, renamed, 10);
+    Engine engine = engineOf(renamed);
+    sync(record, renamed, engine, 15);
+    expectNameAsked(sync(record, Old, engine, 20), 20, "Crate", "Folder", "a folder");
+    expect(pathIn(record, 20) == "Crate" && pathIn(record, 21) == "Crate/Inside", "a folder: recorded with what is in it");
+    RekordboxBaseline given = record;
+    Engine its = engine;
+    sync(given, Old, its, 21, {}, {"playlist:20"});
+    expect(its == engineOf(Old) && pathIn(given, 21) == "Folder/Inside" && planOf(Old, its, given, 22).empty(),
+           "a folder: rekordbox's name taken");
+    sync(record, Old, engine, 21, {"playlist:20"});
+    expect(engine == engineOf(renamed) && planOf(Old, engine, record, 22).empty(), "a folder: kept");
+}
+
+// Renamed once more in Seabass, after rekordbox may have had the new name.
+void testRenamedAgainAfterAPlayersVisit()
+{
+    const Lists renamed = with(Old, 12, 0, "New");
+    const Lists newer = with(Old, 12, 0, "Newer");
+    RekordboxBaseline record = read(Old, 10);
+    save(record, Old, renamed, 10);
+    Engine engine = engineOf(renamed);
+    sync(record, renamed, engine, 20);
+    RekordboxBaseline back = record;
+    save(record, renamed, newer, 20);
+    for (const Lists *exported : {&Old, &renamed}) {
+        expectNameAsked(planOf(*exported, engineOf(newer), record, 30), 12, "Newer", (*exported)[0].title, "renamed again");
+    }
+    save(back, renamed, Old, 20);
+    expect(planOf(renamed, engineOf(Old), back, 30).empty() && planOf(Old, engineOf(Old), back, 30).empty(),
+           "renamed back: rekordbox's later name is not ticked");
+
+    // Over an export with the old name nothing is unsure.
+    record = read(Old, 10);
+    save(record, Old, renamed, 10);
+    sync(record, Old, engine, 20);
+    save(record, Old, newer, 20);
+    expect(noted(record, 12) == "0 Old" && !renamedHere(record, 12)->unsure
+               && planOf(Old, engineOf(newer), record, 30).empty(),
+           "renamed again over the old name: kept without a question");
 }
 
 // The answer to rename it back is in the record, and the save stopped before
@@ -1069,6 +1188,9 @@ int main()
     testFoldersAndMoves();
     testRenamedBackInEngine();
     testRenamedBeforeTheSync();
+    testNameAfterAPlayersVisit();
+    testFolderAfterAPlayersVisit();
+    testRenamedAgainAfterAPlayersVisit();
     testStoppedSave();
     testTheOrderNote();
     testTheOrderQuestion();
