@@ -3560,16 +3560,29 @@ int main(int argc, char **argv)
         registry.setOpenPages(browseOnly);
         assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
 
+        const QString here = registry.libraryIdForPath(pioneer);
+        const QString there = QStringLiteral("lib-626-elsewhere");
+        assert(!here.isEmpty() && registry.sessionFor(here) != nullptr);
+        assert(registry.writeRefusalFor(here, pioneer, QString()).isEmpty());
+
         // Swapped, and never seen gone. The page listed again keeps A.
         (*at)[root] = QStringLiteral("B");
         registry.setOpenPages(browseOnly);
         assert(registry.anotherStickAt(pioneer) && registry.anotherStickAt(engine) && registry.anotherStickAt(root));
         assert(registry.swappedStick().value(QStringLiteral("label")).toString() == QLatin1String("MAIN"));
         assert(!registry.anotherStickAt(seabass::gui::pathToQString(elsewhere)));
+        // Asked for now, by the page's path: no session, whoever asks, and
+        // no direct write. Another stick's library is not concerned.
+        assert(registry.sessionFor(registry.libraryIdForPath(pioneer)) == nullptr);
+        assert(registry.sessionFor(registry.libraryIdForPath(engine)) == nullptr);
+        assert(registry.sessionFor(there) != nullptr);
+        assert(registry.writeRefusalFor(here, pioneer, QString()).contains(QStringLiteral("another stick is there now")));
+        assert(registry.writeRefusalFor(there, seabass::gui::pathToQString(elsewhere), QString()).isEmpty());
         // Under a page of its own, opened on B.
         registry.setOpenPages(browseOnly + QVariantList{entry(&onTop, pioneer, "SPARE")});
         assert(registry.anotherStickAt(pioneer));
         assert(registry.swappedStick().value(QStringLiteral("label")).toString() == QLatin1String("MAIN"));
+        assert(registry.sessionFor(here) == nullptr && "the page under it still has A's rows");
 
         // A pulled, or not to be told apart: not another one.
         at->clear();
@@ -3577,6 +3590,7 @@ int main(int argc, char **argv)
         // A back, here and at another place.
         (*at)[root] = QStringLiteral("A");
         assert(!registry.anotherStickAt(pioneer));
+        assert(registry.sessionFor(here) != nullptr && "the same stick back works on");
         at->clear();
         (*at)[seabass::gui::pathToQString(elsewhere)] = QStringLiteral("A");
         assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
@@ -3587,8 +3601,10 @@ int main(int argc, char **argv)
         assert(registry.anotherStickAt(pioneer));
         registry.setOpenPages({});
         assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
+        assert(registry.sessionFor(here) != nullptr && "at once");
         registry.setOpenPages(browseOnly);
         assert(!registry.anotherStickAt(pioneer) && "a page opened on B");
+        assert(registry.sessionFor(here) != nullptr);
         registry.setOpenPages({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
         fs::remove_all(mount);

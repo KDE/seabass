@@ -287,6 +287,10 @@ public:
     Q_INVOKABLE void closeSession(const QString &libraryId);
     // Lookup without a ref (controllers). Creates an idle session if none
     // exists, so a lazily-editing page (Browse's Add Cue) works too.
+    // None for the library on a stick that is where an open page's own was
+    // (anotherStickAt()): a controller asks by its page's path, and would
+    // stage that page's edits for the wrong stick (#626). Who asks is not
+    // known here, so it is so for everyone until those pages are closed.
     // js-owner: C++, set where the session is made.
     Q_INVOKABLE seabass::gui::LibraryEditSession *sessionFor(const QString &libraryId,
                                                              const QString &stickLabel = QString());

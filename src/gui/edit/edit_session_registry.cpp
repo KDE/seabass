@@ -1239,6 +1239,13 @@ LibraryEditSession *EditSessionRegistry::sessionFor(const QString &libraryId, co
     if (libraryId.isEmpty()) {
         return nullptr;
     }
+    for (const PageStick &opened : m_pageSticks) {
+        if (swapped(opened) && libraryIdForPath(opened.root) == libraryId) {
+            qWarning("No changes for the stick at %s: a page is open for the one that was there before.",
+                     qUtf8Printable(opened.root));
+            return nullptr;
+        }
+    }
     return ensureSession(libraryId, stickLabel);
 }
 
@@ -1477,13 +1484,15 @@ QString EditSessionRegistry::writeRefusalFor(const QString &lockId, const QStrin
             return reason;
         }
     }
-    if (expectedStrongId.isEmpty()) {
-        return {};
-    }
     const QString root = mountPointForPath(path);
-    const QString there = strongStickIdentityAt(root);
-    if (there.isEmpty() || there == expectedStrongId) {
-        return {};
+    if (!anotherStickAt(path)) {
+        if (expectedStrongId.isEmpty()) {
+            return {};
+        }
+        const QString there = strongStickIdentityAt(root);
+        if (there.isEmpty() || there == expectedStrongId) {
+            return {};
+        }
     }
     return QStringLiteral("The stick at %1 is not the one this page read: another stick is there now. Nothing "
                           "was written. Put the stick it read back in to write to it, or open the stick that is there "

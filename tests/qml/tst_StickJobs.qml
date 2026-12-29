@@ -966,6 +966,8 @@ TestCase {
         tryCompare(dialog, "opened", true, 5000, "swapped without a gone in between");
         compare(dialog.anotherStick, true);
         verify(dialog.headline.indexOf("SWAPPED") >= 0, "names the page's stick: " + dialog.headline);
+        const session = () => EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+        compare(session(), null, "nothing can be staged for the other one");
         plug("AAAA-0001");
         tryCompare(dialog, "opened", false, 5000, "its own stick back: the page goes on");
         compare(stackView.depth, 2);
@@ -992,6 +994,7 @@ TestCase {
         plug("BBBB-0002");
         wait(200);
         compare(dialog.opened, false, "nothing left that read the first one");
+        verify(session() !== null, "the other stick can be edited at once");
         openBrowse(win, "SWAPPED", stick);
         plug("BBBB-0002");
         wait(200);
