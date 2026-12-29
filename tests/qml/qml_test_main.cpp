@@ -2570,6 +2570,17 @@ public:
             return -1.0;
         }
     }
+    // What is kept of the file as an older Seabass left it, without the grid
+    // moved on the player (moved_grid_fixture.hpp).
+    Q_INVOKABLE bool forgetMovedGridInKept(const QString &stickRoot, const QString &pathOnStick)
+    {
+        try {
+            return seabass::testing::forgetMovedGridInKept(seabass::pathFromUtf8(stickRoot.toStdString()),
+                                                           pathOnStick.toStdString());
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
     Q_INVOKABLE double engineGridStart(const QString &stickRoot, int id) const
     {
         try {

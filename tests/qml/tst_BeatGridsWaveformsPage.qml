@@ -1687,6 +1687,16 @@ TestCase {
         compare(o.c.tracksToWrite, 1, "N1's waveform only");
         save("stageButton", 1, "the second copy");
         compare(stickFixture.engineGridStart(stick, 13), moved, "the moved grid is left");
+        compare(o.c.restorableCount, 3, "all three can be put back");
+        // As an older Seabass recorded it: Restore does not offer N1.
+        verify(stickFixture.forgetMovedGridInKept(stick, "Contents/Seabass Test/T73/T73-N1-click-48k-120bpm.flac"));
+        o.c.load(o.page.rekordboxPath, o.page.enginePath);
+        tryVerify(() => o.c.loaded && !o.c.loading, 120000, "the libraries are read once more");
+        waitSettled(o.c);
+        compare(o.c.restorableCount, 2, "N1's grid was moved on the player");
+        verify(findChild(o.page, "engineAnalysisLabel").text.indexOf(
+                   "2 can be put back, the rest changed on the player since.") > 0,
+               findChild(o.page, "engineAnalysisLabel").text);
         compare(o.c.editedTickedCount, 1);
         compare(findChild(o.page, "engineAnalysisLabel").text.indexOf("Not kept"), -1);
         verify(o.c.engineAnalysisTip.indexOf("is kept on the stick first") > 0, o.c.engineAnalysisTip);

@@ -2029,6 +2029,21 @@ int main(int argc, char **argv)
             StickKeptEngineAnalysisStore store(stick.root);
             auto writer = writerFor(stick, store);
             const auto dj = movedThenWaveform(stick, store, writer, recordedAsOurs, tag, gridsOff);
+            if (recordedAsOurs) {
+                // Restore does not take the DJ's grid for Seabass's either.
+                const EngineAnalysisColumns before = snapshot(stick, 13);
+                const auto entry = store.find("k13").entry;
+                for (const bool preview : {true, false}) {
+                    application::EngineAnalysisRestoreOptions restore;
+                    restore.previewOnly = preview;
+                    const auto left =
+                        writer.restoreEngineAnalysis("13", "k13", restore, application::CuesToMeasure::notChecked("test"));
+                    check(left.outcome == Restore::ChangedSince
+                              && left.reason.find("changed on the player") != std::string::npos,
+                          tag + "a restore leaves the row, saying why: " + left.reason);
+                }
+                check(snapshot(stick, 13) == before && store.find("k13").entry == entry, tag + "and changes nothing");
+            }
             LetPlayerAnalyseOptions options = lookIncluded;
             options.ownGridFingerprint = copyAgain.ownGridFingerprint;
             const auto said = writer.letPlayerAnalyseAgain("13", "k13", options);
@@ -2039,6 +2054,10 @@ int main(int argc, char **argv)
             check(r.outcome == Mark::Marked && r.notKept == NotKept::Nothing, tag + "and so does the write: " + r.reason);
             const auto kept = store.find("k13");
             check(kept.status == Status::Found && blobOf(kept.entry.original).adjusted_beat_grid == dj, tag + "and it is");
+            check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::notChecked("test")).outcome
+                          == Restore::Restored
+                      && blobOf(snapshot(stick, 13)).adjusted_beat_grid == dj,
+                  tag + "then it can be put back");
         }
 
         // l. The kept original has no beat data the DJ's grid fits: the

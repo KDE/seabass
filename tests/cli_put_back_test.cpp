@@ -1027,6 +1027,13 @@ void letPlayerAnalyseMovedThenWaveform()
     check(again.exitCode == 0 && again.said.find("waveforms written:              1") != std::string::npos,
           "only N1's waveform is written");
     check(testing::gridStartOf(stick.engine, 13) == moved, "its moved grid is left");
+    // As an older Seabass recorded it: Restore leaves N1, and says so.
+    check(testing::forgetMovedGridInKept(stick.root, "Contents/Seabass Test/T73/T73-N1-click-48k-120bpm.flac"),
+          "N1's analysis is kept");
+    const Run left = runCli(stick, {"copy-beatgrids", "--dry-run", "--restore-engine-analysis"});
+    check(left.exitCode == 0 && left.said.find("changed on the player since:    1") != std::string::npos
+              && left.said.find("was changed on the player since Seabass wrote it") != std::string::npos,
+          "a restore leaves the moved grid, saying why");
     const Run marked =
         runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse", "--overwrite-engine-edits"});
     check(marked.exitCode == 0 && marked.said.find("beat grid locked, moved or unreadable, included: 1") != std::string::npos

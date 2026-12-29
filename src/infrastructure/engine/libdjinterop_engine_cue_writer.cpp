@@ -3238,9 +3238,18 @@ EngineRestoreRefusal keptEngineRestoreRefusal(const application::KeptEngineAnaly
     // As Seabass left it, its own write or an earlier restore cut short
     // included; or waiting for the player's analysis, which nothing was
     // done to since; or the kept analysis itself.
-    if (stateFingerprint(now) == stateFingerprint(kept.original) || rowIsSeabassOrKept(kept, now)
-        || waitingForAnalysis(now)) {
+    if (stateFingerprint(now) == stateFingerprint(kept.original) || waitingForAnalysis(now)) {
         return {};
+    }
+    if (rowIsSeabassOrKept(kept, now)) {
+        // Recorded so, and yet with a grid Seabass never wrote and the kept
+        // analysis does not have: before #633 a copy of only the waveform
+        // recorded the DJ's grid with the row.
+        const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(now.beatData);
+        const RowGrid grid = existing ? rowGridBeside(kept, *existing, std::nullopt, {}) : RowGrid::InOriginal;
+        if (grid == RowGrid::InOriginal || grid == RowGrid::Seabass) {
+            return {};
+        }
     }
     if (!analysisIsKnown(kept, now)) {
         return {EngineRestoreRefusal::Kind::NewerAnalysis, "the player analysed it again since Seabass wrote it"};
