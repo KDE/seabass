@@ -2473,7 +2473,9 @@ TestCase {
             page.showSaved({written: 12, total: 12, skipped: 0, unit: "cues",
                             verb: "added to \"Peak\" and 2 more playlists", error: "", cancelled: false});
             compare(toast.showing, true);
-            tryCompare(toast.cardItem, "opacity", 1, 3000);
+            // Risen into its place too: over the card dismissed just before,
+            // it is opaque from the start.
+            tryVerify(() => toast.cardItem.opacity === 1 && toast.cardItem.rise === 0, 3000, "the card settled");
             waitForPolish(toast.cardItem);
             const r = toast.cardItem.mapToItem(page, 0, 0, toast.cardItem.width, toast.cardItem.height);
             const at = "panel " + (open ? "open" : "closed") + ": card " + r.x + "," + r.y + " " + r.width + "x" + r.height;
