@@ -382,7 +382,12 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
             result.catalogsUnreadable << QString::fromStdString(name);
         }
         if (read.catalogs.present().empty()) {
-            result.errorMessage = QStringLiteral("No rekordbox or Engine library was found on this stick.");
+            result.errorMessage = read.failed.empty()
+                ? QStringLiteral("No rekordbox or Engine library was found on this stick.")
+                : QStringLiteral("Nothing can be restored to this stick now: Seabass couldn't read %1. Close any other "
+                                 "program that uses the stick, then open this page again. If that doesn't help, restore the "
+                                 "stick from a backup, or export to it again, first.")
+                      .arg(unreadLibraryNames({read.failed.begin(), read.failed.end()}));
             return result;
         }
 
@@ -452,7 +457,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
             }
         }
         // Nothing left to offer where rekordbox's other library has cues, or
-        // the rating was all and OneLibrary could not be read.
+        // OneLibrary could not be read.
         std::erase_if(result.proposals, [](const auto &proposal) { return !proposal.offersAnything(); });
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;

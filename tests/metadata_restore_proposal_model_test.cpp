@@ -728,7 +728,7 @@ int main(int argc, char **argv)
         listed.cues = backedUp;
         listed.cuesOnlyTo = {MetadataRestoreProposal::rowKey(listed.stickTrack.catalogRows[1])};
         MetadataRestoreProposal later = rekordboxLost(listed);
-        later.leaveOutUnread({"onelibrary"});
+        later.leaveOutUnread({"engine"});
         RestoreProposalListModel model;
         model.setProposals({listed});
         model.setAnalysisOffers({later});

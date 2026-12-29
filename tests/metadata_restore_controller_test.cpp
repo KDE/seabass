@@ -32,9 +32,9 @@
 // 11. A track that changed on the stick since it was chosen (#425) is left
 //    out of it too, said in the same message; ticked by hand it goes.
 // 12. With a library on the stick unread (#661) its tracks are listed, and only
-//    a tick by hand restores them; OneLibrary's own rating and comment stay,
-//    also where it can be read again at the save; and one that fails only when
-//    the beat grids are compared is named too.
+//    a tick by hand restores them; with OneLibrary unread one DeviceLibrary lists is
+//    offered nothing that goes into both; and one that fails only when the beat
+//    grids are compared is named too. With none readable the page says that.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -507,10 +507,11 @@ void withALibraryUnread(const fs::path &fixture, const fs::path &scratch, gui::E
 
     const auto leftToThePerson = [&](const std::string &library) {
         const std::string what = "12, " + library + " unread";
+        // tracksOf() leaves OneLibrary's own out, so it is not known to be blank.
+        infrastructure::onelibrary::OneLibraryCueWriter(pioneer).writeAnnotationForPath(track.filePath, 0, std::string());
         if (library == "engine") {
             // Engine's own, newer: pad 3 elsewhere, four stars.
             set({pad(1, 10'000)}, {pad(1, 10'000), pad(3, 45'000)});
-            infrastructure::onelibrary::OneLibraryCueWriter(pioneer).writeAnnotationForPath(track.filePath, 0, std::string());
             infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(root / "Engine Library"))
                 .writeAnnotation(engineId, 4, std::string("Engine's"));
         } else {
@@ -545,50 +546,39 @@ void withALibraryUnread(const fs::path &fixture, const fs::path &scratch, gui::E
     };
     leftToThePerson("rekordbox");
 
-    // OneLibrary unread at the look and back at the save: its own stay.
+    // OneLibrary unread: DeviceLibrary's track is not offered what goes into both.
     {
         const std::string what = "12, OneLibrary unread";
         set({pad(1, 10'000)}, {pad(1, 10'000)});
         infrastructure::onelibrary::OneLibraryCueWriter(pioneer).writeAnnotationForPath(track.filePath, 5, std::string("OneLibrary's"));
         UnreadLibrary unread(root, "onelibrary", scratch / "unread-aside");
-        const int row = scan(what);
-        if (!listed(row, what)) {
-            return;
-        }
+        scan(what);
         check(restore.catalogsUnreadable() == QStringList{QStringLiteral("onelibrary")}, what + ": named");
-        restore.stage(model->rowOfSourceIndex(row));
-        check(model->isMetadataStaged(row), what + ": the cues can be ticked");
+        const auto &all = model->proposals();
+        check(std::none_of(all.begin(), all.end(), [&](const auto &p) {
+                  return p.stickTrack.filePath == track.filePath && (p.cuesOffered || p.ratingOffered || p.commentOffered);
+              }),
+              what + ": nothing that would go into it too is offered");
+        restore.stageAll();
+        check(restore.stagedCount() == 0, what + ": and nothing is staged");
         unread.putBack();
-        bool finished = false;
-        QString error;
-        const auto saved = QObject::connect(session, &gui::LibraryEditSession::saveFinished, [&](const QVariantMap &summary) {
-            finished = true;
-            error = summary.value(QStringLiteral("error")).toString();
-        });
-        session->save();
-        waitFor([&] { return finished && !restore.busy(); }, what + ": the save");
-        QObject::disconnect(saved);
-        check(error.isEmpty(), what + ": saved: " + error.toStdString());
-        const auto read = gui::readAllStickCatalogs(pioneer, application::NullProgressReporter::instance(),
-                                                    application::CancellationToken::none());
-        check(read.failed.empty() && read.catalogs.oneLibrary && read.catalogs.rekordbox, what + ": every library reads after it");
-        int found = 0;
-        for (const auto *catalog : {&read.catalogs.oneLibrary, &read.catalogs.rekordbox}) {
-            for (const auto &one : catalog->value_or(std::vector<domain::Track>{})) {
-                if (one.filePath != track.filePath) {
-                    continue;
-                }
-                ++found;
-                check(one.cues.size() == 2, what + ": " + one.format + " has the pads, " + std::to_string(one.cues.size()));
-                if (one.format == "onelibrary") {
-                    check(one.rating == 5 && one.comment == "OneLibrary's",
-                          what + ": its own rating and comment stay: " + std::to_string(one.rating.value_or(0)) + ", " + one.comment);
-                }
-            }
-        }
-        check(found == 2, what + ": the track is in both");
+        const int row = scan(what + ", read again");
+        check(listed(row, what + ", read again") && at(row).cuesOffered && !at(row).cannotCompare(),
+              what + ": read again, the cues are offered");
     }
     leftToThePerson("engine");
+
+    // None of them reads: not "none was found".
+    {
+        const std::string what = "12, none reads";
+        UnreadLibrary engine(root, "engine", scratch / "unread-aside");
+        UnreadLibrary device(root, "rekordbox", scratch / "unread-aside-2");
+        UnreadLibrary one(root, "onelibrary", scratch / "unread-aside-3");
+        scan(what);
+        check(restore.errorMessage().contains(QStringLiteral("couldn't read DeviceLibrary, OneLibrary and Engine DJ"))
+                  && restore.errorMessage().contains(QStringLiteral("open this page again")),
+              what + ": said: " + restore.errorMessage().toStdString());
+    }
 
     // Read for the list, and not for the comparison.
     {

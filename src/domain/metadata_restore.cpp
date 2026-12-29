@@ -799,6 +799,9 @@ void MetadataRestoreProposal::leaveOutUnread(const std::vector<std::string> &for
     const auto &rows = stickTrack.catalogRows;
     if (librariesUnread.count("onelibrary") != 0
         && std::any_of(rows.begin(), rows.end(), [](const CatalogRowRef &row) { return row.format == "rekordbox"; })) {
+        cuesOffered = cuesUnsure = cuesConflict = cuesFillAGap = false;
+        cues.clear();
+        cuesOnlyTo.clear();
         ratingOffered = ratingUnsure = false;
         rating.reset();
         commentOffered = commentUnsure = false;
