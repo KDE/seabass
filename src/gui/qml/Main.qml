@@ -842,7 +842,8 @@ ApplicationWindow {
     }
 
     // Every stick path a page names, the sticks it reads from included:
-    // an export's or a copy's source as well as its target (#342).
+    // an export's or a copy's source as well as its target (#342), and the
+    // second stick picked on a page.
     function pageStickPaths(page) {
         if (!page) {
             return [];
@@ -850,7 +851,7 @@ ApplicationWindow {
         const candidates = [page.rekordboxPath, page.enginePath, page.pioneerRoot,
                             page.targetRekordboxPath, page.targetEnginePath, page.targetMountPoint,
                             page.sourceRekordboxPath, page.sourceEnginePath,
-                            page.folderPath, ...(page.droppedPaths ?? [])];
+                            page.folderPath, ...(page.droppedPaths ?? []), ...(page.alsoReads ?? [])];
         return candidates.filter(path => typeof path === "string" && path.length > 0);
     }
     // Tells the registry which sticks the open pages read, every page in the
@@ -998,7 +999,11 @@ ApplicationWindow {
     Connections {
         target: stackView.currentItem
         ignoreUnknownSignals: true
-        function onAlsoReadsChanged() { window.noteOpenPages(); }
+        function onAlsoReadsChanged() {
+            window.noteOpenPages();
+            // The stick picked may be one a restore is replacing.
+            window.checkCurrentPageStick();
+        }
     }
     Connections {
         target: stackView

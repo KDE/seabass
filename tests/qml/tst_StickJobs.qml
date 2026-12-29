@@ -1267,6 +1267,61 @@ TestCase {
         media.closeFolder(main);
     }
 
+    // #342: the second stick of a page is restored. The page goes, as one
+    // whose own stick is: it shows what was there before. Also when that
+    // stick is picked while the restore runs.
+    function test_o6_aRestoreOfTheOtherStickClosesThePage_data() {
+        const pages = [{tag: "update backup", page: "UpdateBackupStickPage"}, {tag: "metadata backup", page: "MetadataBackupPage"}];
+        return pages.flatMap(({tag, page}) => [{tag: tag, page: page, before: false},
+                                               {tag: tag + ", picked during the restore", page: page, before: true}]);
+    }
+    function test_o6_aRestoreOfTheOtherStickClosesThePage(data) {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const dialog = findChild(win, "stickGoneDialog");
+        const media = EditSessionRegistry.mediaController;
+        const sticks = ["RESTMAIN", "RESTOTHER", "RESTTHIRD"].map(label => controllerFixture.jobStick(label));
+        const [main, other, third] = sticks;
+        for (const stick of sticks) {
+            compare(media.openFolder(stick), "");
+        }
+        const metadata = data.page === "MetadataBackupPage";
+        const properties = {stickLabel: "RESTMAIN", rekordboxPath: main + "/PIONEER", enginePath: "", mediaController: media};
+        if (metadata) {
+            properties.libraryId = EditSessionRegistry.libraryIdForPath(main + "/PIONEER");
+            properties.appSettingsController = pageSettings;
+        }
+        const page = stackView.push("qrc:/qt/qml/SeabassGui/src/gui/qml/" + data.page + ".qml", properties, StackView.Immediate);
+        verify(page !== null);
+        tryCompare(stackView, "currentItem", page, 5000);
+        const idle = () => tryVerify(() => !(metadata ? page.busy : page.controller.busy), 5000);
+        idle();
+        if (data.before) {
+            verify(holdJob(other, "restore"), "the restore has its hold");
+            wait(200);
+            compare(dialog.opened, false, "not a stick of this page yet");
+            pickSecondStick(page, metadata, other);
+        } else {
+            pickSecondStick(page, metadata, other);
+            tryVerify(() => page.alsoReads.indexOf(other + "/PIONEER") >= 0, 5000, "the page names it");
+            idle();
+            verify(holdJob(third, "restore"), "a restore onto a stick the page does not read");
+            wait(200);
+            compare(dialog.opened, false, "leaves it alone");
+            controllerFixture.releaseStickJob(third);
+            verify(holdJob(other, "restore"), "the restore has its hold");
+        }
+        tryCompare(dialog, "opened", true, 5000, "the page goes");
+        compare(dialog.title, "USB stick being restored");
+        controllerFixture.releaseStickJob(other);
+        dialog.accept();
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
+        tryCompare(dialog, "opened", false, 5000);
+        for (const stick of sticks) {
+            media.closeFolder(stick);
+        }
+    }
+
     // A music folder on the stick (#458), also one
     // chosen on the page itself: it goes, and nothing is read meanwhile.
     function test_p_aRestoreClosesAFolderOnItsStick() {
