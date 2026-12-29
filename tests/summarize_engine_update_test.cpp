@@ -9,6 +9,7 @@
 
 #include "application/use_cases/summarize_engine_update.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -17,6 +18,7 @@
 #include "application/path_key.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
 #include "domain/engine_update_planning.hpp"
+#include "domain/playlists_reordered_here.hpp"
 
 using namespace seabass;
 using namespace seabass::domain;
@@ -335,6 +337,45 @@ void testTwins()
     std::cout << "two tracks one but for an accent's spelling OK\n";
 }
 
+// #571: Seabass turned the list round, and rekordbox exports its earlier
+// order again. Asked, so it counts; answered to keep Engine's, the page has
+// nothing about it.
+void testOrderOfBeforeSeabass()
+{
+    const auto now = rekordbox();
+    auto b = baselineOf(now, 500);
+    const auto list = std::find_if(b.playlists.begin(), b.playlists.end(), [](const auto &p) { return p.id == 7; });
+    assert(list != b.playlists.end());
+    const ReorderedHere note{500, list->members};
+    writeReorderedHere(b, 7, note);
+    std::reverse(list->members.begin(), list->members.end());
+    assert(summarize(now, engine(), b, 501, 500) == EngineUpdateNeed::Library);
+    decline(b, orderItemKey(7), reorderedHereState(note));
+    assert(summarize(now, engine(), b, 501, 500) == EngineUpdateNeed::Cues);
+
+    // A track put in or taken out is still something to do.
+    auto more = now;
+    more[2].playlists = {{"Folder/List", 2, 7}};
+    assert(summarize(more, engine(), b, 501, 500) == EngineUpdateNeed::Library);
+    auto fewer = now;
+    fewer[0].playlists.clear();
+    assert(summarize(fewer, engine(), b, 501, 500) == EngineUpdateNeed::Library);
+
+    // And so is a third order, with the third track in the record and noted.
+    auto three = baselineOf(more, 500);
+    const auto its = std::find_if(three.playlists.begin(), three.playlists.end(), [](const auto &p) { return p.id == 7; });
+    assert(its != three.playlists.end() && its->members.size() == 3);
+    const ReorderedHere noted{500, its->members};
+    writeReorderedHere(three, 7, noted);
+    std::reverse(its->members.begin(), its->members.end());
+    decline(three, orderItemKey(7), reorderedHereState(noted));
+    assert(summarize(more, engine(), three, 501, 500) == EngineUpdateNeed::Cues);
+    more[0].playlists = {{"Folder/List", 2, 7}};
+    more[2].playlists = {{"Folder/List", 1, 7}};
+    assert(summarize(more, engine(), three, 501, 500) == EngineUpdateNeed::Library);
+    std::cout << "an order of before Seabass's OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -343,6 +384,7 @@ int main()
     testWithBaseline();
     testWithoutBaseline();
     testTwins();
+    testOrderOfBeforeSeabass();
     std::cout << "summarize_engine_update_test OK\n";
     return 0;
 }

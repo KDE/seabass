@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "domain/engine_update_planning.hpp"
+#include "domain/playlists_reordered_here.hpp"
 #include "domain/track_matching.hpp"
 
 namespace seabass::application
@@ -174,7 +175,9 @@ private:
         return false;
     }
 
-    // Each member is an item: in or out, and after which member.
+    // Each member is an item: in or out, and after which member. Only in or
+    // out where rekordbox has the order of before Seabass's change and the
+    // DJ kept Engine's: the page has nothing about that order (#571).
     bool membersDiffer(std::uint32_t id, const std::vector<std::string> &now, const std::vector<std::string> &was) const
     {
         const auto stateIn = [&](const std::string &key) {
@@ -198,9 +201,15 @@ private:
             }
             return it == list.begin() ? std::string() : *(it - 1);
         };
+        const auto note = domain::reorderedHere(base, id);
+        const bool orderKept = note && domain::hasOrderOfBefore(*note, now, was)
+            && !counts(domain::orderItemKey(id), domain::reorderedHereState(*note));
         std::set<std::string> keys(nowFirst.begin(), nowFirst.end());
         keys.insert(wasFirst.begin(), wasFirst.end());
         for (const auto &key : keys) {
+            if (orderKept && predecessor(nowFirst, key) && predecessor(wasFirst, key)) {
+                continue;
+            }
             if (predecessor(nowFirst, key) != predecessor(wasFirst, key)
                 && counts(domain::memberItemKey(id, key), stateIn(key))) {
                 return true;
