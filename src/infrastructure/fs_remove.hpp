@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <concepts>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -45,6 +46,13 @@ struct NameListings;  // paths/twin_names.hpp
 // carries a reason fit to show a person -- never the empty string, and
 // never "The operation completed successfully".
 bool removeEntry(const std::filesystem::path &target, std::string &failure);
+
+// Never with text: on Windows a std::string becomes a path in the ANSI code
+// page, a name with an accent is then another name, and "it is gone" is true
+// of that one. pathFromUtf8() makes the path.
+template <typename Target>
+    requires(!std::same_as<Target, std::filesystem::path>)
+bool removeEntry(const Target &target, std::string &failure) = delete;
 
 // Why nothing may be removed, renamed or written over under this name, or
 // nothing when it may. For a write that does not go through the two here, and

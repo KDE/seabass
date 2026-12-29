@@ -117,7 +117,7 @@ std::vector<PendingDeletionOutcome> applyPendingDeletions(const std::vector<Pend
                     failure.clear();
                     paths::FolderNames asNow;
                     seen = paths::isItGone(entry.filePath, stickRoot, asNow);
-                    return seen.answer == Answer::There ? removeEntry(entry.filePath, failure)
+                    return seen.answer == Answer::There ? removeEntry(pathFromUtf8(entry.filePath), failure)
                                                         : seen.answer != Answer::CannotTell;
                 });
                 if (ended && seen.answer == Answer::There) {

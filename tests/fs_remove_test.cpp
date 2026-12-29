@@ -26,12 +26,24 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 
 namespace fs = std::filesystem;
 using seabass::infrastructure::removeEntry;
 
 namespace
 {
+
+// Only a path: text would be read in the ANSI code page on Windows, and a
+// file that is still there counted as gone.
+template <typename Target>
+concept CanRemove = requires(const Target &target, std::string &failure) { removeEntry(target, failure); };
+
+static_assert(CanRemove<fs::path>);
+static_assert(!CanRemove<std::string>);
+static_assert(!CanRemove<std::string_view>);
+static_assert(!CanRemove<const char *>);
+static_assert(!CanRemove<char[5]>);
 
 void writeFile(const fs::path &path, const std::string &content)
 {
