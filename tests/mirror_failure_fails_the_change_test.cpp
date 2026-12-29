@@ -50,12 +50,14 @@
 #include "domain/track.hpp"
 #include "domain/duplicate_cleanup.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/delete_orphan_change.hpp"
 #include "gui/edit/changes/merge_cues_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -150,6 +152,16 @@ public:
 protected:
     bool namesAnotherSong(SaveContext &) const override { return false; }
 };
+
+// The music of the copy a repair keeps: the fixture has none, and a repair
+// looks for it again at the save (#634).
+void putFile(const Track &track)
+{
+    const fs::path file = seabass::pathFromUtf8(track.filePath);
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << "music";
+    assert(fs::is_regular_file(file));
+}
 
 // What the stick says is waiting to be deleted. Kept beside the stick's
 // own Seabass folder rather than inside PIONEER, so snapshot() above
@@ -335,6 +347,7 @@ int main()
     // mirror rather than the row removal.
     bothWays("repair-issue", 1, true, [](const fs::path &root, const std::vector<Track> &tracks) {
         const Track &track = tracks.front();
+        putFile(track);
         LibraryConsistencyIssue issue;
         issue.kind = LibraryConsistencyIssue::Kind::Repairable;
         issue.survivor = track;
@@ -613,6 +626,7 @@ int main()
         const fs::path root = freshCopy("seabass_repair_unlisted_broken");
         const std::vector<Track> pair = mirroredTracks(root, 2, false);
         assert(pair.size() == 2);
+        putFile(pair[0]);
         const auto before = snapshot(root);
 
         LibraryConsistencyIssue issue;
@@ -651,7 +665,11 @@ int main()
         auto &noProgress = seabass::application::NullProgressReporter::instance();
         CancellationToken token;
         SaveContext ctx(token, noProgress, {}, seabass::gui::pathToQString(root), {});
-        const SaveLoopResult result = runSaveLoop({repair(withAPathTheMirrorDoesNotKnow(tracks[0], "kept"), tracks[1]),
+        Track unlisted = withAPathTheMirrorDoesNotKnow(tracks[0], "kept");
+        unlisted.filePath = seabass::pathToUtf8(root.parent_path()) + unlisted.filePath;
+        putFile(unlisted);
+        putFile(tracks[2]);
+        const SaveLoopResult result = runSaveLoop({repair(unlisted, tracks[1]),
                                                    repair(tracks[2], tracks[3])}, ctx);
         std::set<std::string> ids;
         for (const Track &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(root)).readAll()) {
@@ -669,6 +687,87 @@ int main()
             return 1;
         }
         std::cout << "  repair-unlisted-survivor: only that entry is left, and the other is repaired\n";
+    }
+
+    // Library Health looks at the files again at the save (#634): an entry
+    // whose file is back, or cannot be told, stays, and so does one whose
+    // copy to keep lost its file; each is named. What is still missing goes.
+    {
+        const fs::path root = freshCopy("seabass_repair_file_back");
+        const std::vector<Track> tracks = mirroredTracks(root, 3, false);
+        assert(tracks.size() == 3);
+        const Track &kept = tracks[0];
+        const Track &lost = tracks[1];
+        const Track &orphan = tracks[2];
+        const QString path = seabass::gui::pathToQString(root);
+        const auto repair = [&] {
+            LibraryConsistencyIssue issue;
+            issue.kind = LibraryConsistencyIssue::Kind::Repairable;
+            issue.survivor = kept;
+            issue.brokenGroup = {lost};
+            return std::make_shared<RepairIssueChange>(path, issue, 1);
+        };
+        const auto remove = [&] {
+            LibraryConsistencyIssue issue;
+            issue.kind = LibraryConsistencyIssue::Kind::Missing;
+            issue.brokenGroup = {orphan};
+            return std::make_shared<DeleteOrphanChange>(path, issue);
+        };
+        const auto listed = [&](const Track &track) {
+            return seabass::infrastructure::onelibrary::OneLibraryCueWriter(seabass::pathToUtf8(root)).hasTrackAtPath(track.filePath);
+        };
+        bool failed = false;
+        const auto stays = [&](const std::string &what, const std::shared_ptr<PendingChange> &change, const Track &named,
+                               const QString &why) {
+            const SaveLoopResult result = runOne(root, change);
+            if (!result.error.isEmpty() || result.skippedIds.size() != 1 || !result.warning.contains(why)
+                || !result.warning.contains(QString::fromStdString(named.title)) || !listed(lost) || !listed(orphan)) {
+                std::cerr << "FAIL: " << what << ": error \"" << result.error.toStdString() << "\", warning \""
+                          << result.warning.toStdString() << "\", skipped " << result.skippedIds.size() << ", listed "
+                          << listed(lost) << listed(orphan) << "\n";
+                failed = true;
+            }
+        };
+        const QString back = QStringLiteral("on the stick again");
+        const QString doubt = QStringLiteral("could not tell");
+        const auto inDoubt = [](const Track &track) {
+            const fs::path file = seabass::pathFromUtf8(track.filePath);
+            seabass::infrastructure::doubtAboutNameForTesting = [file](const fs::path &asked) {
+                return asked == file ? std::make_error_code(std::errc::io_error) : std::error_code();
+            };
+        };
+
+        stays("repair, the kept file is gone", repair(), kept, QStringLiteral("no longer on the stick"));
+        putFile(kept);
+        putFile(lost);
+        stays("repair, the file is back", repair(), lost, back);
+        fs::remove(seabass::pathFromUtf8(lost.filePath));
+        inDoubt(lost);
+        stays("repair, cannot tell", repair(), lost, doubt);
+        seabass::infrastructure::doubtAboutNameForTesting = nullptr;
+        putFile(orphan);
+        stays("delete, the file is back", remove(), orphan, back);
+        fs::remove(seabass::pathFromUtf8(orphan.filePath));
+        inDoubt(orphan);
+        stays("delete, cannot tell", remove(), orphan, doubt);
+        seabass::infrastructure::doubtAboutNameForTesting = nullptr;
+
+        for (const auto &change : std::vector<std::shared_ptr<PendingChange>>{repair(), remove()}) {
+            const SaveLoopResult result = runOne(root, change);
+            if (!result.error.isEmpty() || !result.skippedIds.isEmpty()) {
+                std::cerr << "FAIL: still missing: error \"" << result.error.toStdString() << "\", warning \""
+                          << result.warning.toStdString() << "\"\n";
+                failed = true;
+            }
+        }
+        if (listed(lost) || listed(orphan) || !listed(kept)) {
+            std::cerr << "FAIL: what is still missing goes, and the copy to keep stays\n";
+            failed = true;
+        }
+        if (failed) {
+            return 1;
+        }
+        std::cout << "  library-health-file-back: an entry whose file is back stays, and is named\n";
     }
 
     std::cout << "mirror_failure_fails_the_change_test passed\n";

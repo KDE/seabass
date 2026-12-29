@@ -2483,6 +2483,34 @@ void caseLocalCueRestore(const DataSet &set, const fs::path &scratch, const Cata
     pass("matrix: a restored cue reads back as what was merged");
 }
 
+// The music file of the copy a repair keeps, for one save: a repair looks for
+// it again (#634), and the scratch copies hold none. One that is there stays.
+class KeptFile
+{
+public:
+    explicit KeptFile(const std::string &path) : m_file(pathFromUtf8(path))
+    {
+        if (!fs::exists(m_file)) {
+            fs::create_directories(m_file.parent_path());
+            std::ofstream(m_file, std::ios::binary) << "music";
+            m_made = true;
+        }
+    }
+    ~KeptFile()
+    {
+        std::error_code ec;
+        if (m_made) {
+            fs::remove(m_file, ec);
+        }
+    }
+    KeptFile(const KeptFile &) = delete;
+    KeptFile &operator=(const KeptFile &) = delete;
+
+private:
+    fs::path m_file;
+    bool m_made = false;
+};
+
 // Matrix: Library Health repair. The broken row's cues merge onto the
 // survivor, the broken row goes, and the survivor keeps its playlists.
 void caseLibraryHealthRepair(const DataSet &set, const fs::path &scratch, const Catalogs &catalogs,
@@ -2528,6 +2556,7 @@ void caseLibraryHealthRepair(const DataSet &set, const fs::path &scratch, const 
     issue.survivorCues = broken->cues;
 
     WorkCounters::instance().reset();
+    const KeptFile keptFile(survivor->filePath);
     auto change = std::make_shared<gui::RepairIssueChange>(pathToQString(root), issue, 1);
     auto result = runChanges({change}, root, {});
     const auto counts = WorkCounters::instance().snapshot();
@@ -2728,6 +2757,8 @@ void caseLibraryHealthRepairOnBothCatalogs(const DataSet &set, const fs::path &s
 
     // In the order Repair All stages them: rekordbox's issues are listed
     // before OneLibrary's.
+    const KeptFile keptFile(inRekordbox.survivor->filePath);
+    const KeptFile keptInOneLibrary(inOneLibrary.survivor->filePath);
     const QString path = pathToQString(root);
     auto result = runChanges({std::make_shared<gui::RepairIssueChange>(path, inRekordbox, 1),
                               std::make_shared<gui::RepairIssueChange>(path, inOneLibrary, 1)},

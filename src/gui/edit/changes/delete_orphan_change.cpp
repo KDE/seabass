@@ -68,6 +68,9 @@ std::vector<BackupTarget> DeleteOrphanChange::filesToBackup(SaveContext &ctx) co
 
 ChangeOutcome DeleteOrphanChange::apply(SaveContext &ctx)
 {
+    if (!filesAreAsScanned(ctx, m_issue, m_path)) {
+        return ChangeOutcome::skip();
+    }
     std::string root = m_path.toStdString();
     // The save's one writer for this database, not a private one under its
     // own key: a private writer never saw finishWriting(), so its rows were

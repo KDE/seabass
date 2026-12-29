@@ -189,6 +189,12 @@ void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineRe
 // change that has written nothing yet and is then skipped, so that one such
 // entry does not stop a save of many.
 void noteLeftUnrepaired(SaveContext &ctx, const std::string &title);
+// Library Health's files looked at again at the save (#634), as its scan
+// looks: whether each one `issue` calls missing still is, and the copy to
+// keep has its file. Otherwise the answer is false, the entry stays, and the
+// save's warning names it. Not being able to tell is false too, and so is a
+// library folder that is gone: `catalog` is where it was scanned.
+bool filesAreAsScanned(SaveContext &ctx, const domain::LibraryConsistencyIssue &issue, const QString &catalog);
 // The same for a group Clean Up cannot clean up there.
 void noteGroupLeft(SaveContext &ctx, const std::string &title);
 // Its OneLibrary row for a copy to remove may be another file's (#479).

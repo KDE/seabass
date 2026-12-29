@@ -153,6 +153,9 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     if (!m_issue.survivor) {
         return ChangeOutcome::failure("This row has no survivor to repair onto.");
     }
+    if (!filesAreAsScanned(ctx, m_issue, m_path)) {
+        return ChangeOutcome::skip();
+    }
     const QString format = issueFormat(m_issue);
     const auto &survivor = *m_issue.survivor;
     if (namesAnotherSong(ctx)) {

@@ -27,8 +27,11 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -389,6 +392,64 @@ void noteLeftUnrepaired(SaveContext &ctx, const std::string &title)
                 QStringLiteral("%1 not repaired: OneLibrary lists the entry whose file is missing, but not the one that "
                                "would replace it. Export these tracks to the stick from rekordbox again, then scan "
                                "again"));
+}
+
+bool filesAreAsScanned(SaveContext &ctx, const domain::LibraryConsistencyIssue &issue, const QString &catalog)
+{
+    enum class File { There, Missing, CannotTell };
+    const auto look = [](const std::string &path) {
+        try {
+            const fs::path file = pathFromUtf8(path);
+            const infrastructure::Looked looked = infrastructure::lookAt(file);
+            const std::error_code doubt = infrastructure::doubtAboutName(file);
+            if (looked.cannotTell() || (doubt && (looked.notThere() || doubt.category() == infrastructure::nameTroubleCategory()))) {
+                return File::CannotTell;
+            }
+            return looked.isFile() ? File::There : File::Missing;
+        } catch (const std::exception &) {
+            return File::CannotTell;
+        }
+    };
+    const auto leave = [&ctx](const domain::Track &track, const char *key, const std::string &why, const QString &sentence) {
+        ctx.log().record("consistency: left alone, " + why + ": " + track.filePath);
+        noteLeftOut(ctx, key, track.title.empty() ? track.filename : track.title, sentence);
+        return false;
+    };
+    const auto inDoubt = [&leave](const domain::Track &track) {
+        return leave(track, "entries-file-in-doubt", "whether the file is there could not be told",
+                     QStringLiteral("%1 left as it was in the library: Seabass could not tell whether the file is on the "
+                                    "stick. Check the stick, then scan again"));
+    };
+
+    if (!infrastructure::lookAt(pathFromUtf8(catalog.toStdString())).isFolder()) {
+        return inDoubt(issue.survivor ? *issue.survivor : issue.brokenGroup.empty() ? domain::Track{} : issue.brokenGroup.front());
+    }
+    for (const domain::Track &broken : issue.brokenGroup) {
+        if (broken.filePath.empty()) {
+            continue;  // names no file, so none came back
+        }
+        const File file = look(broken.filePath);
+        if (file == File::CannotTell) {
+            return inDoubt(broken);
+        }
+        if (file == File::There) {
+            return leave(broken, "entries-file-back", "the file is there again",
+                         QStringLiteral("%1 left as it was in the library: the file is on the stick again. Scan again to "
+                                        "see what is still missing"));
+        }
+    }
+    if (issue.survivor) {
+        const File file = look(issue.survivor->filePath);
+        if (file == File::CannotTell) {
+            return inDoubt(*issue.survivor);
+        }
+        if (file == File::Missing) {
+            return leave(*issue.survivor, "entries-kept-file-gone", "the file of the copy to keep is not there",
+                         QStringLiteral("%1 not repaired: the file of the copy that would be kept is no longer on the "
+                                        "stick. Put it back if you still have it, then scan again"));
+        }
+    }
+    return true;
 }
 
 void noteGroupLeft(SaveContext &ctx, const std::string &title)
