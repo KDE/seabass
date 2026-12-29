@@ -159,6 +159,7 @@ Page {
             // Dropping the selection is the point: leaving it would point
             // the next Format at whatever took its place.
             root.selectedWholeDiskPath = "";
+            confirmDialog.close();
         }
     }
 
@@ -215,7 +216,12 @@ Page {
         // Before it shows, not once its entrance has finished: the box
         // must never be seen, or pressed, still ticked from the last time,
         // and letters typed during the entrance stay.
+        // The drive is looked at again, too: "This drive is empty" is said
+        // of what is on it now, not when it was plugged in (#631).
         onAboutToShow: {
+            if (root.controller.refresh) {
+                root.controller.refresh();
+            }
             fixedDriveCheck.checked = false;
             confirmField.text = "";
         }

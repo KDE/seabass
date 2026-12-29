@@ -400,6 +400,30 @@ TestCase {
     // confirmDialog.accept() rather than mouseClick(acceptButton) for the
     // same off-screen-content reason as the test above; the button's own
     // enabled-gating is already verified separately.
+    // Files copied onto the drive after it was listed: the confirmation has
+    // the drive looked at again, and no longer calls it empty (#631).
+    function test_confirmationLooksAtTheDriveAgain() {
+        const empty = makeDisk({mounted: true, hasNoFilesystem: false});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: makeFakeController([empty])});
+        page.applySelection(0);
+        compare(page.nothingToLose, true);
+        let refreshes = 0;
+        const controller = makeFakeController([empty]);
+        controller.refresh = function() {
+            refreshes += 1;
+            const now = makeFakeController([makeDisk({mounted: true, hasNoFilesystem: false, rootEntries: ["Contents/"]})]);
+            page.controller = now;
+        };
+        page.controller = controller;
+        const dialog = findChild(page, "confirmDialog");
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        compare(refreshes, 1);
+        compare(page.nothingToLose, false);
+        compare(findChild(page, "confirmDialogHeadlineLabel").text, "This permanently erases everything on this drive.");
+        dialog.reject();
+    }
+
     function test_formatCallsControllerWithExactArgs() {
         var disk = makeDisk({label: "TESTSTICK", wholeDiskPath: "/dev/sdz", hasNoFilesystem: false,
                                capacityBytes: 8 * 1024 * 1024 * 1024});
