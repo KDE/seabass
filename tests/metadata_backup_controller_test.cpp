@@ -1614,6 +1614,18 @@ int main(int argc, char **argv)
             check(!fs::exists(storePath), "15: no store yet");
             standsIn("library-fx149");
             run.libraryId = QStringLiteral("library-fx149");
+            // The fixture's Engine paths name no file of rekordbox's, so its
+            // songs are on the stick twice. By name and length two such are one
+            // recording, listed once, and a comment only Engine's has waits for
+            // the other. Without a length each has a row of its own.
+            const auto inEngine = [&](const char *sql) {
+                sqlite3 *database = nullptr;
+                const bool done = sqlite3_open(pathToUtf8(db).c_str(), &database) == SQLITE_OK
+                    && sqlite3_exec(database, sql, nullptr, nullptr, nullptr) == SQLITE_OK && sqlite3_changes(database) > 0;
+                sqlite3_close(database);
+                return done;
+            };
+            check(inEngine("UPDATE Track SET length = NULL WHERE length > 0;"), "15: no two files are one recording");
             const auto everyComment = [&](const char *comment) {
                 check(setEngineComment(db, comment, true), "15: the comments on the stick");
                 at += std::chrono::minutes(1);
