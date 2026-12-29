@@ -188,6 +188,29 @@ int main(int argc, char **argv)
     assert(controller.recordingCount() == 1);
     std::cout << "ok: the list is read again after the run\n";
 
+    // Another recording took the listed one's name while the page was open:
+    // it stays, and the end of the run says so (#632).
+    {
+        RecordingsController page;
+        QSignalSpy pageListed(&page, &RecordingsController::listingChanged);
+        page.load(QStringLiteral("STICK"), QString(), pathToQString(engine));
+        assert(waitFor(pageListed, 1));
+        assert(page.recordingCount() == 1);
+        page.setIncluded(0, true);
+        const std::string other = two + "and more";
+        write(stick / "PIONEER REC" / "REC001.WAV", other);
+        QSignalSpy pageFinished(&page, &RecordingsController::finished);
+        page.deleteSelected();
+        assert(waitFor(pageFinished, 1));
+        const QVariantMap said = pageFinished.takeFirst().at(0).toMap();
+        assert(said.value("written").toInt() == 0);
+        assert(said.value("warning").toString().contains(QStringLiteral("left alone")));
+        assert(read(stick / "PIONEER REC" / "REC001.WAV") == other);
+        assert(waitFor(pageListed, 2));
+        write(stick / "PIONEER REC" / "REC001.WAV", two);
+        std::cout << "ok: another recording under a listed name stays, and the page says so\n";
+    }
+
     // Cancelled mid-run: the worker is held inside the first delete until
     // the cancel has been asked for, so the answer does not depend on
     // timing. The file in flight finishes, the rest stay.

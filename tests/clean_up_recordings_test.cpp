@@ -9,6 +9,7 @@
 // against the filesystem here, not trusted.
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "application/use_cases/clean_up_recordings.hpp"
+#include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "scratch_path.hpp"
@@ -132,12 +134,34 @@ std::vector<std::string> pathsOf(const RecordingListing &listing)
 }
 
 
+// As the listing gives it now, for a path the listing itself may refuse.
+Recording asListed(const std::string &path)
+{
+    Recording recording;
+    recording.path = path;
+    std::error_code ec;
+    const fs::path file = pathFromUtf8(path).lexically_normal();
+    const std::uint64_t size = fs::file_size(file, ec);
+    recording.sizeBytes = ec ? 0 : size;
+    const fs::file_time_type time = fs::last_write_time(file, ec);
+    if (!ec) {
+        recording.modifiedUnix = std::chrono::duration_cast<std::chrono::seconds>(
+                                     seabass::infrastructure::toSystemClock(time).time_since_epoch())
+                                     .count();
+    }
+    return recording;
+}
+
 RecordingsReport run(const fs::path &stick, const std::vector<std::string> &paths,
                      CancellationToken cancel = CancellationToken(),
                      const std::function<void(const RecordingsProgress &)> &progress = {},
                      const RecordingDeleteHooks &hooks = {})
 {
-    return deleteRecordings(stick, paths, cancel, progress, hooks);
+    std::vector<Recording> recordings;
+    for (const std::string &path : paths) {
+        recordings.push_back(asListed(path));
+    }
+    return deleteRecordings(stick, recordings, cancel, progress, hooks);
 }
 
 // ---------------------------------------------------------------------
@@ -428,6 +452,43 @@ void aRecordingGoneBeforeItsDeleteIsNotCountedAsDeleted(const fs::path &root)
     std::cout << "ok: a recording gone before its delete is Vanished, not Deleted\n";
 }
 
+// #632: the name alone does not say it is the recording that was listed.
+void anotherRecordingUnderTheSameNameStays(const fs::path &root)
+{
+    const fs::path stick = freshDir(root, "same-name");
+    const fs::path a = stick / "Sessions" / "A.wav";
+    const fs::path b = stick / "Sessions" / "B.wav";
+    const fs::path c = stick / "Sessions" / "C.wav";
+    for (const auto &path : {a, b, c}) {
+        write(path, wavBytes(500, "old"));
+    }
+    NullTrackDurationProbe none;
+    const RecordingListing listing = listRecordings(stick, none);
+    assert(listing.recordings.size() == 3);
+    // A: another length. B: the same length, recorded an hour later. C: as
+    // it was.
+    write(a, wavBytes(700, "new"));
+    const auto listedTime = fs::last_write_time(b);
+    write(b, wavBytes(500, "new"));
+    fs::last_write_time(b, listedTime + std::chrono::hours(1));
+    const RecordingsReport report = deleteRecordings(stick, listing.recordings, CancellationToken(), {}, {});
+    assert(report.outcomes[0].status == Status::Changed);
+    assert(report.outcomes[1].status == Status::Changed);
+    assert(!report.outcomes[0].reason.empty());
+    assert(report.outcomes[2].status == Status::Deleted);
+    assert(report.deleted == 1 && report.failed == 2);
+    assert(present(a) && present(b) && !present(c));
+
+    // Replaced only when its turn comes.
+    const RecordingListing again = listRecordings(stick, none);
+    RecordingDeleteHooks hooks;
+    hooks.beforeDelete = [&](const fs::path &path) { write(path, wavBytes(900, "newer")); };
+    const RecordingsReport late = deleteRecordings(stick, again.recordings, CancellationToken(), {}, hooks);
+    assert(late.deleted == 0 && late.failed == 2);
+    assert(present(a) && present(b));
+    std::cout << "ok: another recording under a listed name is left alone\n";
+}
+
 #if !defined(_WIN32)
 void linksAndOddEntriesAreNotRecordings(const fs::path &root)
 {
@@ -491,6 +552,7 @@ int main()
 #endif
     theFilesystemIsAskedAgainAfterTheDelete(root);
     aRecordingGoneBeforeItsDeleteIsNotCountedAsDeleted(root);
+    anotherRecordingUnderTheSameNameStays(root);
 #if !defined(_WIN32)
     linksAndOddEntriesAreNotRecordings(root);
 #endif

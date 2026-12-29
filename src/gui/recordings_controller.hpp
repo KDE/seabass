@@ -53,6 +53,9 @@ public:
     void setRecordings(std::vector<application::Recording> recordings);
     void setAllIncluded(bool included);
     std::vector<std::string> includedPaths() const;
+    // The ticked rows as they were listed: a delete compares each file with
+    // its row (#632).
+    std::vector<application::Recording> includedRecordings() const;
     int includedCount() const;
     std::uint64_t includedBytes() const;
 

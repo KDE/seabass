@@ -116,6 +116,7 @@ struct RecordingOutcome
         Deleted,       // gone from the stick, and the filesystem agrees
         DeleteFailed,  // still on the stick
         Refused,       // not a recording by the rules above; not touched
+        Changed,       // not the file that was listed: another size or time; not touched
         Vanished,      // gone before its delete (or the stick went); nothing deleted it here
         NotAttempted,  // cancelled before its turn
     };
@@ -133,7 +134,7 @@ struct RecordingsReport
     std::vector<RecordingOutcome> outcomes;  // one per requested path, in request order
     int requested = 0;
     int deleted = 0;
-    int failed = 0;  // DeleteFailed + Refused + Vanished
+    int failed = 0;  // DeleteFailed + Refused + Changed + Vanished
     int notAttempted = 0;
     bool cancelled = false;
 };
@@ -162,7 +163,11 @@ struct RecordingDeleteHooks
 // Deletes the given recordings, one file at a time.
 //
 // Refuses (nothing touched, Refused) any path that is not an audio file
-// directly inside a recording folder directly under `stickRoot`. Right
+// directly inside a recording folder directly under `stickRoot`. Each is
+// given as it was listed, and right before its delete its size and time must
+// still be those: a stick that was in a player meanwhile can come back with
+// another recording under the same name, and that one is left alone
+// (Changed, #632). Right
 // before each delete the file must still be a plain file and the stick
 // must still be the volume it was when the run began; otherwise it is
 // Vanished, never Deleted (removeEntry() answers "gone" for a file that
@@ -172,7 +177,7 @@ struct RecordingDeleteHooks
 //
 // Cancel is checked between files: the file in flight finishes, nothing
 // after it is touched, and the report says what was deleted.
-RecordingsReport deleteRecordings(const std::filesystem::path &stickRoot, const std::vector<std::string> &recordingPaths,
+RecordingsReport deleteRecordings(const std::filesystem::path &stickRoot, const std::vector<Recording> &recordings,
                                   CancellationToken cancel,
                                   const std::function<void(const RecordingsProgress &)> &progress,
                                   const RecordingDeleteHooks &hooks);

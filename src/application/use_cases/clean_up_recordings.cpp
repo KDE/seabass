@@ -219,7 +219,7 @@ RecordingListing listRecordings(const fs::path &stickRoot, TrackDurationProbe &d
     return listing;
 }
 
-RecordingsReport deleteRecordings(const fs::path &stickRoot, const std::vector<std::string> &recordingPaths,
+RecordingsReport deleteRecordings(const fs::path &stickRoot, const std::vector<Recording> &recordings,
                                   CancellationToken cancel,
                                   const std::function<void(const RecordingsProgress &)> &progress,
                                   const RecordingDeleteHooks &hooks)
@@ -231,11 +231,12 @@ RecordingsReport deleteRecordings(const fs::path &stickRoot, const std::vector<s
     const std::optional<std::uint64_t> stickVolume = volumeOf(stickRoot);
 
     RecordingsReport report;
-    report.requested = static_cast<int>(recordingPaths.size());
+    report.requested = static_cast<int>(recordings.size());
     std::set<std::string> seen;
     // The path each outcome is validated as, and then acted on as.
     std::vector<fs::path> normalized;
-    for (const std::string &pathUtf8 : recordingPaths) {
+    for (const Recording &listed : recordings) {
+        const std::string &pathUtf8 = listed.path;
         RecordingOutcome outcome;
         const fs::path path = pathFromUtf8(pathUtf8).lexically_normal();
         normalized.push_back(path);
@@ -288,6 +289,21 @@ RecordingsReport deleteRecordings(const fs::path &stickRoot, const std::vector<s
                 continue;
             }
         }
+        // And still the file that was listed (#632). One whose size or time
+        // cannot be read now is not known to be it.
+        {
+            const Recording &listed = recordings[static_cast<std::size_t>(i)];
+            std::error_code sizeEc;
+            const std::uint64_t size = fs::file_size(longPathSafe(source), sizeEc);
+            std::error_code timeEc;
+            const fs::file_time_type time = fs::last_write_time(longPathSafe(source), timeEc);
+            if (sizeEc || size != listed.sizeBytes || (timeEc ? 0 : unixSeconds(time)) != listed.modifiedUnix) {
+                outcome.status = Status::Changed;
+                outcome.reason = "it is not the recording that was listed, its size or date is another, so it was "
+                                 "left alone; look at the list again before you delete it";
+                continue;
+            }
+        }
         std::string failure;
         if (!infrastructure::removeEntry(source, failure)) {
             outcome.status = Status::DeleteFailed;
@@ -321,6 +337,7 @@ RecordingsReport deleteRecordings(const fs::path &stickRoot, const std::vector<s
                 break;
             case Status::DeleteFailed:
             case Status::Refused:
+            case Status::Changed:
             case Status::Vanished:
                 report.failed++;
                 break;
@@ -331,7 +348,7 @@ RecordingsReport deleteRecordings(const fs::path &stickRoot, const std::vector<s
     }
     // Every requested path counted exactly once.
     if (report.deleted + report.failed + report.notAttempted != report.requested
-        || report.outcomes.size() != recordingPaths.size()) {
+        || report.outcomes.size() != recordings.size()) {
         throw std::logic_error("recordings report does not add up to what was asked for");
     }
     report.cancelled = cancel.cancelled() && report.notAttempted > 0;

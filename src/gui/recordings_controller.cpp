@@ -120,6 +120,17 @@ std::vector<std::string> RecordingListModel::includedPaths() const
     return out;
 }
 
+std::vector<application::Recording> RecordingListModel::includedRecordings() const
+{
+    std::vector<application::Recording> out;
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        if (m_included[i]) {
+            out.push_back(m_rows[i]);
+        }
+    }
+    return out;
+}
+
 int RecordingListModel::includedCount() const
 {
     return static_cast<int>(std::count(m_included.begin(), m_included.end(), true));
@@ -153,7 +164,7 @@ application::RecordingDeleteHooks &deleteHooks()
     return hooks;
 }
 
-RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
+RecordingsRunResult runTask(QString stickRootQt, std::vector<application::Recording> recordings,
                             std::shared_ptr<RecordingsProgressRelay> relay, application::CancellationToken cancel,
                             application::RecordingDeleteHooks hooks)
 {
@@ -172,7 +183,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
         // No full stick backup, no pending-deletions entry and no copy, on
         // purpose: see the class comment in recordings_controller.hpp.
         result.report = application::deleteRecordings(
-            stickRoot, paths, cancel,
+            stickRoot, recordings, cancel,
             [&relay](const application::RecordingsProgress &p) {
                 emit relay->progressed(p.fileIndex, p.fileCount, QString::fromUtf8(p.fileName));
             },
@@ -186,6 +197,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
                     break;
                 case Status::DeleteFailed:
                 case Status::Refused:
+                case Status::Changed:
                 case Status::Vanished:
                     log.record("recordings: " + o.path + " not deleted: " + o.reason);
                     break;
@@ -353,8 +365,8 @@ void RecordingsController::deleteSelected()
     if (busy() || !m_listed) {
         return;
     }
-    std::vector<std::string> paths = m_model.includedPaths();
-    if (paths.empty()) {
+    std::vector<application::Recording> recordings = m_model.includedRecordings();
+    if (recordings.empty()) {
         return;
     }
     // A write on the stick, so the same lock the library's other writers
@@ -371,7 +383,7 @@ void RecordingsController::deleteSelected()
     setError({});
     m_cancel = application::CancellationToken();
     m_filesDone = 0;
-    m_filesTotal = static_cast<int>(paths.size());
+    m_filesTotal = static_cast<int>(recordings.size());
     m_currentItem.clear();
     m_working = true;
     emit progressChanged();
@@ -388,9 +400,9 @@ void RecordingsController::deleteSelected()
 
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Deleting recordings from a USB stick"));
     m_runWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, root = stickRoot(), paths = std::move(paths), relay, cancel = m_cancel,
+        [keepAwake, root = stickRoot(), recordings = std::move(recordings), relay, cancel = m_cancel,
          hooks = deleteHooks()]() mutable {
-            return runTask(root, std::move(paths), relay, cancel, std::move(hooks));
+            return runTask(root, std::move(recordings), relay, cancel, std::move(hooks));
         }));
 }
 
@@ -418,7 +430,8 @@ void RecordingsController::onRunFinished()
     using Status = RecordingOutcome::Status;
     QStringList failures;
     for (const auto &o : report.outcomes) {
-        if (o.status == Status::DeleteFailed || o.status == Status::Refused || o.status == Status::Vanished) {
+        if (o.status == Status::DeleteFailed || o.status == Status::Refused || o.status == Status::Changed
+            || o.status == Status::Vanished) {
             failures << QStringLiteral("%1 (%2)").arg(QString::fromUtf8(o.fileName), QString::fromUtf8(o.reason));
         }
     }
