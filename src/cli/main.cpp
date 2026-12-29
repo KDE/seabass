@@ -1896,6 +1896,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         return 1;
     }
 
+    // Before the reading, which takes a while: a stick exchanged in that time is another one, too (#626).
+    const auto engineAtRead = hasEngine ? libraryAtRead(*resolved.enginePath) : seabass::infrastructure::paths::FolderIdentity{};
+    const auto rekordboxAtRead = hasRekordbox ? libraryAtRead(*resolved.rekordboxPath) : seabass::infrastructure::paths::FolderIdentity{};
+
     std::vector<seabass::domain::Track> rekordboxTracks;
     std::vector<seabass::domain::Track> engineTracks;
     std::vector<seabass::domain::Track> oneLibraryTracks;
@@ -2287,8 +2291,6 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
     // --- Phase 2: single confirmation gate ---
     size_t totalChanges = toEngine.size() + toRekordbox.size() + toOneLibrary.size();
-    const auto engineAtRead = hasEngine ? libraryAtRead(*resolved.enginePath) : seabass::infrastructure::paths::FolderIdentity{};
-    const auto rekordboxAtRead = hasRekordbox ? libraryAtRead(*resolved.rekordboxPath) : seabass::infrastructure::paths::FolderIdentity{};
     bool apply = autoMode || Console::confirm("\nApply the " + std::to_string(totalChanges) + " change(s) above?");
     if (!apply) {
         Console::info("skipped: no changes made.");
@@ -4188,6 +4190,8 @@ int main(int argc, char **argv)
         bool multipleRekordbox = scanTargets.rekordboxTargets.size() > 1;
         for (const auto &target : scanTargets.rekordboxTargets) {
             std::string heading = multipleRekordbox ? "rekordbox (" + target.label + ")" : "rekordbox";
+            // Before the reading: a stick exchanged while it is read is another one, too (#626).
+            const auto atRead = libraryAtRead(target.path);
             auto tracks = scanPath(
                 std::make_unique<seabass::infrastructure::rekordbox::KaitaiRekordboxReader>(target.path),
                 target.path);
@@ -4196,7 +4200,7 @@ int main(int argc, char **argv)
                 continue;  // the report is out; only the consolidation offer is skipped
             }
             const auto place = placeNext("rekordbox", target.path);
-            auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path), in = place.in()]() {
+            auto takeLocks = [path = target.path, atRead, in = place.in()]() {
                 requireLibraryFolderThere(path, atRead, in);
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
@@ -4350,13 +4354,15 @@ int main(int argc, char **argv)
         bool multipleEngine = scanTargets.engineTargets.size() > 1;
         for (const auto &target : scanTargets.engineTargets) {
             std::string heading = multipleEngine ? "engine (" + target.label + ")" : "engine";
+            // Before the reading: a stick exchanged while it is read is another one, too (#626).
+            const auto atRead = libraryAtRead(target.path);
             auto tracks = scanEnginePath(target.path);
             printReport(heading, tracks, reportOptions);
             if (refuseIfLockedByGui(target.path, force)) {
                 continue;
             }
             const auto place = placeNext("Engine DJ", target.path);
-            auto takeLocks = [path = target.path, atRead = libraryAtRead(target.path), in = place.in()]() {
+            auto takeLocks = [path = target.path, atRead, in = place.in()]() {
                 requireLibraryFolderThere(path, atRead, in);
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
