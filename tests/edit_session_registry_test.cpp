@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -145,7 +146,7 @@ QVariantMap summaryOf(LibraryEditSession *session, const std::function<void()> &
 {
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     start();
-    assert(finished.wait(20000));
+    assert(!finished.isEmpty() || finished.wait(20000));  // a refusal comes at once
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
     std::cerr << "  it reported: " << summary.value("error").toString().toStdString() << "\n";
     return summary;
@@ -741,6 +742,11 @@ int main(int argc, char **argv)
         registry.setOpenPages(browseOnly);
         assert(registry.anotherStickAt(pioneer) && registry.anotherStickAt(engine) && registry.anotherStickAt(root));
         assert(!registry.anotherStickAt(elsewhere));
+        // Asked for by the page's path: no session, whoever asks.
+        const QString here = registry.libraryIdForPath(pioneer);
+        assert(!here.isEmpty() && registry.sessionFor(here) == nullptr);
+        assert(registry.sessionFor(registry.libraryIdForPath(engine)) == nullptr);
+        assert(registry.sessionFor(QStringLiteral("lib-626-elsewhere")) != nullptr && "another library is not concerned");
         // Under a page of its own, opened on B.
         registry.setOpenPages(browseOnly + QVariantList{entry(&onTop, pioneer, "SPARE")});
         assert(registry.anotherStickAt(pioneer));
@@ -759,12 +765,47 @@ int main(int argc, char **argv)
         assert(registry.anotherStickAt(pioneer));
         registry.setOpenPages({});
         assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
+        assert(registry.sessionFor(here) != nullptr && "at once");
         registry.setOpenPages(browseOnly);
         assert(!registry.anotherStickAt(pioneer) && "a page opened on B");
         registry.setOpenPages({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
     std::cout << "case 16 (#626: another stick where an open page's was) OK\n";
+
+    // Case 17 (#626): what was staged for one stick is never saved onto
+    // another in its place, and neither is its undo; the same stick back
+    // takes it. A stick without a number is a known limit: not refused.
+    {
+        const auto there = std::make_shared<seabass::application::StickIdentity>();
+        EditSessionRegistry::setStickIdentityProbeForTesting([there](const QString &) { return *there; });
+        const fs::path stick = scratch / "saved-onto-626";
+        const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        fs::create_directories(pdb.parent_path());
+        std::ofstream(pdb, std::ios::binary) << "before";
+        const auto change = [&] { return std::make_unique<WriteFilesChange>(std::vector<fs::path>{pdb}); };
+        EditSessionRegistry registry(lockStoreIn(locks));
+        there->filesystemUuid = "A";
+        LibraryEditSession *session = registry.openSession(QStringLiteral("lib-626"), QStringLiteral("MAIN"),
+                                                           seabass::gui::pathToQString(stick / "PIONEER"));
+        assert(session->stage(change()));
+        there->filesystemUuid = "B";
+        QString error = summaryOf(session, [&] { session->save(); }).value("error").toString();
+        assert(error.contains(QStringLiteral("not USB stick MAIN")) && error.contains(QStringLiteral("Nothing was written")));
+        assert(contentOf(pdb) == "before" && session->dirty() && !session->writing());
+        there->filesystemUuid = "A";
+        assert(summaryOf(session, [&] { session->save(); }).value("error").toString().isEmpty());
+        assert(contentOf(pdb) == "after" && session->canUndo() && !session->dirty());
+        there->filesystemUuid = "B";
+        error = summaryOf(session, [&] { session->undoLastSave(true); }).value("error").toString();
+        assert(error.contains(QStringLiteral("Nothing was written")));
+        assert(contentOf(pdb) == "after" && session->canUndo() && !session->dirty());
+        there->filesystemUuid.clear();
+        assert(summaryOf(session, [&] { session->undoLastSave(true); }).value("error").toString().isEmpty());
+        assert(contentOf(pdb) == "before");
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+    }
+    std::cout << "case 17 (#626: a save goes onto no other stick) OK\n";
 
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;

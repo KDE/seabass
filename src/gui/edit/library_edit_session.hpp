@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
+#include "application/stick_identity.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -181,6 +182,9 @@ public:
 
     // Registry plumbing.
     void addRef() { ++m_refs; }
+    // Whether the stick at this session's place is another one than its
+    // changes are for (#626). Asked by every save, Undo Last Save too.
+    bool anotherStickThere() const;
     void release();
     int refs() const { return m_refs; }
     void setStickPresent(bool present, const QString &identityStrength);
@@ -252,6 +256,11 @@ private:
     bool m_writing = false;
     bool m_lockHeld = false;
     bool m_stickPresent = true;
+    // The stick the changes are for: what was at the root when that became
+    // known, or at the first edit if it could not be told before.
+    application::StickIdentity m_stick;
+    QString stickRoot() const;
+    void noteStick();
     QString m_stickIdentityStrength;
     QVariantMap m_lastSummary;
     QString m_editorOwner;

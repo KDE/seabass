@@ -79,6 +79,24 @@ std::string LibraryEditSession::stickBackupDir() const
     return root.empty() ? std::string() : infrastructure::backup::backupDirForStickRoot(root);
 }
 
+QString LibraryEditSession::stickRoot() const
+{
+    const QString &catalog = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
+    return catalog.isEmpty() ? m_mountPoint : m_registry->mountPointForPath(catalog);
+}
+
+void LibraryEditSession::noteStick()
+{
+    if (!m_stick.hasNumber()) {
+        m_stick = m_registry->stickIdentityAt(stickRoot());
+    }
+}
+
+bool LibraryEditSession::anotherStickThere() const
+{
+    return m_stick.isAnotherThan(m_registry->stickIdentityAt(stickRoot()));
+}
+
 void LibraryEditSession::adoptInterruptedSave()
 {
     if (m_writing || !m_lastBackups.empty()) {
@@ -193,6 +211,7 @@ void LibraryEditSession::setLibraryPaths(const QString &rekordboxPath, const QSt
     if (m_rekordboxPath.isEmpty() && !m_enginePath.isEmpty()) {
         m_rekordboxPath = QString::fromStdString(infrastructure::catalogPathFor("rekordbox", m_enginePath.toStdString()));
     }
+    noteStick();
     adoptInterruptedSave();
 
     // Measured once here rather than per save: this is where the stick
@@ -317,6 +336,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change)
     if (!acquireLock()) {
         return false;
     }
+    noteStick();
     m_editorOwner = owner;
     const QString id = change->id();
     bool wasDirty = dirty();
@@ -362,6 +382,7 @@ bool LibraryEditSession::stageAll(std::vector<std::unique_ptr<PendingChange>> ch
     if (!acquireLock()) {
         return false;
     }
+    noteStick();
     m_editorOwner = owner;
     const bool wasDirty = dirty();
     // By id, so replacing an already-staged one stays what it was in
@@ -458,6 +479,30 @@ void LibraryEditSession::save()
                          {"cancelled", false},
                          {"error", QStringLiteral("no library path is known for this session")}};
         emit saveFinished(m_lastSummary);
+        return;
+    }
+    if (anotherStickThere()) {
+        const QString stick = m_stickLabel.isEmpty() ? QStringLiteral("the one these changes were made on")
+                                                     : "USB stick " + m_stickLabel;
+        m_lastSummary = {{"written", 0},
+                         {"total", pendingUnits()},
+                         {"unit", m_changes.front()->unit()},
+                         {"verb", m_changes.front()->verb()},
+                         {"undo", undoing},
+                         {"cancelled", false},
+                         {"error", QStringLiteral("Not saved: the stick that is there now is not %1. Nothing was written. "
+                                                  "Plug that stick back in and save again, or discard these changes and "
+                                                  "open the stick that is there from the stick list.")
+                                       .arg(stick)}};
+        if (undoing) {
+            m_changes.clear();  // offered again by its button
+            clearOwnerIfClean();
+            emit pendingChanged();
+            emit stateChanged();
+            m_registry->sessionStateChanged();
+        }
+        emit saveFinished(m_lastSummary);
+        releaseLockIfUnneeded();
         return;
     }
 

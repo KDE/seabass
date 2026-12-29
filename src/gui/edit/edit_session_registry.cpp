@@ -240,6 +240,13 @@ LibraryEditSession *EditSessionRegistry::sessionFor(const QString &libraryId, co
     if (libraryId.isEmpty()) {
         return nullptr;
     }
+    for (const PageStick &opened : m_pageSticks) {
+        if (swapped(opened) && libraryIdForPath(opened.root) == libraryId) {
+            qWarning("No changes for the stick at %s: a page is open for the one that was there before.",
+                     qUtf8Printable(opened.root));
+            return nullptr;
+        }
+    }
     return ensureSession(libraryId, stickLabel);
 }
 
