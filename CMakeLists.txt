@@ -10794,7 +10794,10 @@ foreach(_seabass_target IN LISTS _seabass_targets)
     endif()
 endforeach()
 # And nothing else is: not the application, nor a library it could link.
-get_property(_seabass_gui_targets DIRECTORY ${CMAKE_SOURCE_DIR}/src/gui PROPERTY BUILDSYSTEM_TARGETS)
+set(_seabass_gui_targets)
+if(SEABASS_GUI AND Qt6_FOUND)  # else src/gui was not added
+    get_property(_seabass_gui_targets DIRECTORY ${CMAKE_SOURCE_DIR}/src/gui PROPERTY BUILDSYSTEM_TARGETS)
+endif()
 foreach(_seabass_target IN LISTS _seabass_targets _seabass_gui_targets)
     get_target_property(_seabass_type ${_seabass_target} TYPE)
     get_target_property(_seabass_sources ${_seabass_target} SOURCES)
