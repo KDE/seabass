@@ -250,28 +250,15 @@ Page {
     //
     // A decision, not a message: a backup whose files do not match what was
     // written is worse than none, because the next restore would put them
-    // back. Delete is the recommended answer. Keep exists because deleting
-    // means the next backup copies the whole stick again, which for one
-    // damaged file on a large stick is a lot to pay -- but keeping it must
-    // not sound like a repair, because an incremental backup only
-    // re-copies files that changed on the stick, and a damaged copy of an
-    // unchanged file stays damaged.
+    // back. Keep exists because deleting means the next backup copies the
+    // whole stick again, which for one damaged file on a large stick is a
+    // lot to pay -- but keeping it must not sound like a repair, because an
+    // incremental backup only re-copies files that changed on the stick, and
+    // a damaged copy of an unchanged file stays damaged.
     //
-    // Delete is the keyboard default too, deliberately, and this is the
-    // one dialog in the app where Return performs a destructive action.
-    // MessageDialog moves the default to Cancel whenever `destructive`
-    // is set; this dialog does not use it, and does not follow it.
-    //
-    // The reasoning is the headline's: a backup whose contents do not
-    // match what was written is worse than no backup, because a restore
-    // would put the damaged files back, and nothing records the failed
-    // verification -- a kept archive goes on showing VERIFIED and is
-    // offered as a good backup later. Deleting is expensive and cannot
-    // be undone; keeping is quiet and misleading. The expensive answer
-    // is the recoverable one.
-    //
-    // Worth revisiting if a failed verification is ever recorded on the
-    // archive, because then keeping it stops being the quiet answer.
+    // Keep is the default, and what Return does: one bad file among
+    // thousands may leave this the only copy of all the others, and a
+    // deletion cannot be undone (#631). The text says what keeping means.
     SeabassDialog {
         id: verifyFailedDialog
         objectName: "verifyFailedDialog"
@@ -288,7 +275,7 @@ Page {
         // declared `highlighted: true` is discarded the first time anyone
         // tabs or arrows. Reapplied on every open for the same reason.
         function applyDefaultButton() {
-            verifyFailedDialog.markFooterDefault(deleteFailedBackupButton);
+            verifyFailedDialog.markFooterDefault(keepFailedBackupButton);
         }
         Component.onCompleted: verifyFailedDialog.applyDefaultButton()
         // Both this and SeabassDialog's own onOpened run -- a derived
@@ -304,7 +291,6 @@ Page {
                 id: deleteFailedBackupButton
                 objectName: "deleteFailedBackupButton"
                 text: "Delete Backup"
-                focus: true
                 onActiveFocusChanged: if (activeFocus) verifyFailedDialog.selectFooterButton(deleteFailedBackupButton)
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
@@ -312,6 +298,7 @@ Page {
                 id: keepFailedBackupButton
                 objectName: "keepFailedBackupButton"
                 text: "Keep Failed Backup"
+                focus: true
                 onActiveFocusChanged: if (activeFocus) verifyFailedDialog.selectFooterButton(keepFailedBackupButton)
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }

@@ -256,9 +256,10 @@ TestCase {
 
     // A backup that failed verification is a decision, not a message: its
     // files do not match what was written, and a restore would put them
-    // back. Delete is the default -- the highlighted button, and what
-    // Return does -- and Keep deletes nothing.
-    function test_verifyFailedDialogDefaultsToDeleteAndKeepDeletesNothing() {
+    // back. Keep is the default -- the highlighted button, and what Return
+    // does -- and deletes nothing: the backup may be the only copy of
+    // everything else in it (#631).
+    function test_verifyFailedDialogDefaultsToKeepAndDeletesOnlyWhenAsked() {
         var page = makePage({});
         var dialog = findChild(page, "verifyFailedDialog");
         verify(dialog !== null, "a failed verify must have a dialog, not only a message");
@@ -269,10 +270,10 @@ TestCase {
         verify(dialog.title.indexOf("corrupt") >= 0, "the dialog must say the backup is likely corrupt");
         // Waited for rather than read at once: the highlight is assigned
         // when the dialog opens, not while it is being built.
-        tryCompare(findChild(page, "deleteFailedBackupButton"), "highlighted", true);
-        tryCompare(findChild(page, "keepFailedBackupButton"), "highlighted", false);
+        tryCompare(findChild(page, "keepFailedBackupButton"), "highlighted", true);
+        tryCompare(findChild(page, "deleteFailedBackupButton"), "highlighted", false);
         dialog.accept();
-        verify(calls(page).indexOf("deleteBackup") >= 0, "the default must delete the backup");
+        verify(calls(page).indexOf("deleteBackup") >= 0, "Delete Backup must delete the backup");
 
         var again = makePage({});
         var dialog2 = findChild(again, "verifyFailedDialog");
@@ -394,25 +395,25 @@ TestCase {
         dialog.detail = "3 files in the backup did not match what was written.";
         dialog.open();
         pressReturnOn(dialog);
-        verify(called(page, "deleteBackup"), "Return must delete the backup, the marked default");
+        verify(!called(page, "deleteBackup"), "Return must keep the backup, the marked default");
     }
 
-    // Keeping it is one arrow key away, and deletes nothing.
-    function test_theVerifyFailedDialogCanStillKeepFromTheKeyboard() {
+    // Deleting it is one arrow key away.
+    function test_theVerifyFailedDialogCanStillDeleteFromTheKeyboard() {
         var page = makePage({});
         var dialog = findChild(page, "verifyFailedDialog");
         dialog.detail = "x";
         dialog.open();
         tryVerify(function() { return dialog.visible; });
         waitUntilOpened(dialog);
-        var keep = findChild(page, "keepFailedBackupButton");
-        tryVerify(function() { return defaultButtonOf(dialog) === findChild(page, "deleteFailedBackupButton")
-                                      && findChild(page, "deleteFailedBackupButton").activeFocus; }, 5000);
-        keyClick(Qt.Key_Right);
-        tryVerify(function() { return keep.activeFocus; }, 5000, "Right must reach Keep Failed Backup");
-        compare(keep.highlighted, true, "and the highlight must follow it");
+        const del = findChild(page, "deleteFailedBackupButton");
+        tryVerify(function() { return defaultButtonOf(dialog) === findChild(page, "keepFailedBackupButton")
+                                      && findChild(page, "keepFailedBackupButton").activeFocus; }, 5000);
+        keyClick(Qt.Key_Left);
+        tryVerify(function() { return del.activeFocus; }, 5000, "Left must reach Delete Backup");
+        compare(del.highlighted, true, "and the highlight must follow it");
         keyClick(Qt.Key_Return);
-        verify(!called(page, "deleteBackup"), "Return on Keep Failed Backup must delete nothing");
+        verify(called(page, "deleteBackup"), "Return on Delete Backup must delete it");
     }
 
     // The one that matters most: the way out is declared LAST in this
@@ -485,11 +486,11 @@ TestCase {
         var del = findChild(page, "deleteFailedBackupButton");
         var keep = findChild(page, "keepFailedBackupButton");
         waitUntilOpened(dialog);
-        tryVerify(function() { return del.highlighted && del.activeFocus; }, 5000);
-        keyClick(Qt.Key_Right);
-        tryVerify(function() { return keep.activeFocus; }, 5000, "Right must move the focus");
-        compare(keep.highlighted, true, "and the highlight must come with it");
-        compare(del.highlighted, false, "the old default must stop looking like the default");
+        tryVerify(function() { return keep.highlighted && keep.activeFocus; }, 5000);
+        keyClick(Qt.Key_Left);
+        tryVerify(function() { return del.activeFocus; }, 5000, "Left must move the focus");
+        compare(del.highlighted, true, "and the highlight must come with it");
+        compare(keep.highlighted, false, "the old default must stop looking like the default");
     }
 
     function test_restoreHandsOffWithStickRootAndArchive() {
