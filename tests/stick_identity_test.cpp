@@ -152,6 +152,20 @@ int main()
         std::cout << "case 6 (sanitizeForFileName) OK\n";
     }
 
+    // A stick without numbers called "MY STICK" keeps the id it had when
+    // Linux called it "MY_STICK", and is the same stick as one written down
+    // under either name (#660).
+    {
+        StickIdentity now = make("", "", "MY STICK", 1000);
+        now.labelInId = "MY_STICK";
+        assert(now.libraryId() == "MY_STICK-1000");
+        assert(now.isSameStick(make("", "", "MY_STICK", 1000)) && make("", "", "MY_STICK", 1000).isSameStick(now));
+        assert(now.isSameStick(make("", "", "MY STICK", 1000)));
+        assert(!now.isSameStick(make("", "", "MY STICK", 2000)));
+        assert(!make("", "", "MY STICK", 1000).isSameStick(make("", "", "MY_STICK", 1000)));
+        std::cout << "case 8 (the id of a stick with a space in its name) OK\n";
+    }
+
     std::cout << "stick_identity_test: all cases passed\n";
     return 0;
 }

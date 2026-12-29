@@ -28,6 +28,7 @@
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/media/volume_label.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -1054,7 +1055,8 @@ bool belongsToAnotherStick(const BackupStickOptions &options, const BackupManife
         return !*same;
     }
     const std::string &stored = manifest.stickIdentifier;
-    if (stored.empty() && !manifest.stickLabel.empty() && !options.stickLabel.empty() && manifest.stickLabel != options.stickLabel) {
+    if (stored.empty() && !manifest.stickLabel.empty() && !options.stickLabel.empty() && manifest.stickLabel != options.stickLabel
+        && !infrastructure::media::recordedLabelMayBe(manifest.stickLabel, options.stickLabel)) {
         return true;
     }
     const bool agree = stored.empty() ? options.laterName && options.stickIdentifier.empty()

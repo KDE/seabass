@@ -462,7 +462,7 @@ void RestoreStickBackupController::setDefaultBackupDirectory(const QString &dire
 
 QString RestoreStickBackupController::archivePathForLabel(const QString &label) const
 {
-    return gui::archivePathForLabel(m_defaultBackupDirectory, label);
+    return gui::existingArchivePathForLabel(m_defaultBackupDirectory, label);
 }
 
 void RestoreStickBackupController::refreshKnownBackups()

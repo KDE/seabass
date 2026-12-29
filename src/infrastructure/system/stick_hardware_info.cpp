@@ -172,6 +172,7 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
     // USB speed + a stable identifier: both come from udev, keyed off the
     // device node backing this mount point.
     const std::string &devnode = mount.device;
+    std::string labelInId = stickLabel;
     if (!devnode.empty()) {
         std::unique_ptr<udev, decltype(&udev_unref)> ctx(udev_new(), udev_unref);
         if (ctx) {
@@ -181,6 +182,10 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
             if (dev) {
                 if (const char *uuid = udev_device_get_property_value(dev.get(), "ID_FS_UUID")) {
                     info.stickIdentifier = uuid;
+                }
+                if (const char *plain = udev_device_get_property_value(dev.get(), "ID_FS_LABEL")) {
+                    const char *encoded = udev_device_get_property_value(dev.get(), "ID_FS_LABEL_ENC");
+                    labelInId = media::labelForIdentifier(stickLabel, encoded != nullptr ? encoded : "", plain);
                 }
                 if (udev_device *usbDev =
                         udev_device_get_parent_with_subsystem_devtype(dev.get(), "usb", "usb_device")) {
@@ -206,7 +211,7 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
         }
     }
 
-    const std::string fallback = fallbackIdentifier(stickLabel, info.totalBytes);
+    const std::string fallback = fallbackIdentifier(labelInId, info.totalBytes);
     if (info.stickIdentifier.empty()) {
         info.stickIdentifier = fallback;
         info.identifierIsFallback = true;

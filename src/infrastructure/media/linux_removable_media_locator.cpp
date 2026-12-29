@@ -266,6 +266,10 @@ std::vector<DetectedStick> LinuxRemovableMediaLocator::list()
             stick.identity.filesystemUuid = *uuid;
         }
         stick.identity.label = stick.label;
+        if (fsLabel) {
+            stick.identity.labelInId =
+                labelForIdentifier(stick.label, udevProperty(dev.get(), "ID_FS_LABEL_ENC").value_or(""), *fsLabel);
+        }
         stick.identity.capacityBytes = stick.capacityBytes;
 
         auto mountIt = mountedByDevice.find(devnode);

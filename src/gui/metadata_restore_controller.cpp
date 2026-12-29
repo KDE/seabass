@@ -38,6 +38,7 @@
 #include "infrastructure/local/cue_origins_record.hpp"
 #include "infrastructure/local/metadata_analysis_restore.hpp"
 #include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/media/volume_label.hpp"
 
 namespace seabass::gui
 {
@@ -398,6 +399,23 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
         for (const auto &[trackId, source] : stickSources) {
             if (!source.stickLabel.empty() && !source.libraryId.empty()) {
                 result.recordedIdsByLabel[source.stickLabel].insert(source.libraryId);
+            }
+        }
+        // A row from before the id was recorded has the name as it was
+        // then, on Linux with "_" for a space (#660). The stick's newer
+        // rows have its real name.
+        std::set<std::string> withoutId;
+        for (const auto &[trackId, source] : stickSources) {
+            if (!source.stickLabel.empty() && source.libraryId.empty()) {
+                withoutId.insert(source.stickLabel);
+            }
+        }
+        const auto recorded = result.recordedIdsByLabel;
+        for (const std::string &old : withoutId) {
+            for (const auto &[label, ids] : recorded) {
+                if (label != old && infrastructure::media::recordedLabelMayBe(old, label)) {
+                    result.recordedIdsByLabel[old].insert(ids.begin(), ids.end());
+                }
             }
         }
         progress.finish();

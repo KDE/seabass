@@ -149,6 +149,17 @@ void aLabelFromUdev()
     assert(labelFromUdev("trail\\x20", "trail") == "trail");
     assert(labelFromUdev("", "MY_STICK") == "MY_STICK" && labelFromUdev("\\x20", "").empty());
 
+    // The identifier made of label and size keeps the spelling it had.
+    using seabass::infrastructure::media::labelForIdentifier;
+    using seabass::infrastructure::system::isFallbackStickIdentifier;
+    assert(labelForIdentifier("MY STICK", "MY\\x20STICK", "MY_STICK") == "MY_STICK");
+    assert(labelForIdentifier("Some Folder", "MY\\x20STICK", "MY_STICK") == "Some Folder");
+    assert(labelForIdentifier("MY STICK", "", "") == "MY STICK");
+    assert(isFallbackStickIdentifier("MY_STICK-1000", "MY STICK") && isFallbackStickIdentifier("MY STICK-1000", "MY STICK"));
+    assert(isFallbackStickIdentifier("A-1-1000", "A-1") && isFallbackStickIdentifier("-1000", ""));
+    assert(!isFallbackStickIdentifier("A-1-1000", "A") && !isFallbackStickIdentifier("1234-5678", "MY STICK"));
+    assert(!isFallbackStickIdentifier("MY_STICK-", "MY STICK") && !isFallbackStickIdentifier("MY_STICK-1000", "OTHER"));
+
     assert(recordedLabelMayBe("MY_STICK", "MY STICK") && recordedLabelMayBe("my_stick", "MY  STICK", true));
     assert(recordedLabelMayBe("MY_STICK", "MY_STICK") && recordedLabelMayBe("CAF__X", "CAF\xC3\x89 X"));
     assert(!recordedLabelMayBe("MY STICK", "MY_STICK") && "only what was recorded has _ for a space");

@@ -15,6 +15,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/media/volume_label.hpp"
 
 namespace seabass::application
 {
@@ -92,7 +93,7 @@ inline std::filesystem::path findStickArchive(const std::filesystem::path &direc
         if (!d.stickIdentifier.empty()
             && (d.stickIdentifier == stickIdentifier || d.stickIdentifier == legacyStickIdentifier)) {
             byIdentifier.push_back(d.archivePath);
-        } else if (d.stickLabel == stickLabel) {
+        } else if (d.stickLabel == stickLabel || infrastructure::media::recordedLabelMayBe(d.stickLabel, stickLabel)) {
             (d.stickIdentifier.empty() ? byLabel : others).push_back(d.archivePath);
         }
     }

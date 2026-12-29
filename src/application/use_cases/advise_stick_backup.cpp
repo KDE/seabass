@@ -12,6 +12,7 @@
 
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
+#include "infrastructure/media/volume_label.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
@@ -113,6 +114,12 @@ const StickBackupDescription *firstByLabel(const StickBackupAdviceInput &input,
             return backup;
         }
     }
+    // One made before #660, with "_" for a space.
+    for (const StickBackupDescription *backup : readable) {
+        if (infrastructure::media::recordedLabelMayBe(backup->stickLabel, input.stickLabel)) {
+            return backup;
+        }
+    }
     return nullptr;
 }
 
@@ -136,7 +143,8 @@ bool holdsRestoredDatabase(const RestoredDatabases &restoredDatabases, const std
     // fingerprint counts then for a backup of a stick with this one's name. The
     // source had another name when the clone was made (else there is no
     // record); one that has got this name since is taken for it here.
-    return infrastructure::engine::sameStickLabel(backup.stickLabel, restored->second.targetLabel);
+    return infrastructure::engine::sameStickLabel(backup.stickLabel, restored->second.targetLabel)
+        || infrastructure::media::recordedLabelMayBe(backup.stickLabel, restored->second.targetLabel, true);
 }
 
 // Exact when the backup captured databases: every one of them must still

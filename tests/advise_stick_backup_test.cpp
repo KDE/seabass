@@ -318,6 +318,15 @@ int main()
         advice = adviseStickBackup(input);
         assert(advice.matchedBy == StickBackupAdvice::MatchedBy::Newest);
         assert(advice.backupPath == "/b/A.zip");
+
+        // Made before #660: "_" for the space. The real name goes first.
+        input.stickLabel = "STICK B";
+        input.backups[1].stickLabel = "STICK_B";
+        advice = adviseStickBackup(input);
+        assert(advice.matchedBy == StickBackupAdvice::MatchedBy::Label && advice.backupPath == "/b/B.zip");
+        input.backups[0].stickLabel = "STICK_B";
+        input.backups[1].stickLabel = "STICK B";
+        assert(adviseStickBackup(input).backupPath == "/b/B.zip");
     }
 
     // Empty stick: one that lacks its catalog comes after the others, one

@@ -68,6 +68,16 @@ private slots:
                  pathToQString(m_home / "Contents/Artist/Album/track.mp3"));
     }
 
+    // A row backed up on Linux before #660 has "_" for the space.
+    void foundUnderTheNameLinuxGaveIt()
+    {
+        plant(m_home, Track);
+        plant(m_other, Track);
+        const QVariantList sticks{library(QStringLiteral("OTHER"), m_other), library(QStringLiteral("MY HOME"), m_home)};
+        QCOMPARE(storedTrackFileOnSticks(Track, QStringLiteral("MY_HOME"), sticks),
+                 pathToQString(m_home / "Contents/Artist/Album/track.mp3"));
+    }
+
     // Its own stick is plugged in without the file (or not plugged in at
     // all): another stick that has it plays it.
     void foundOnAnotherStick()

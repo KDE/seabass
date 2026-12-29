@@ -39,6 +39,10 @@ struct StickIdentity
     // identity strength this library has not earned.
     std::string explicitLibraryId;
     std::uint64_t capacityBytes = 0;
+    // The label as libraryId() spells it, where that is not `label`: on
+    // Linux an id made of label and size has "_" for a space, and staged
+    // edits, locks and history are kept under it (#660). Empty: `label`.
+    std::string labelInId = {};
 
     enum class Strength {
         Hardware,    // a hardware serial is known
@@ -114,7 +118,7 @@ struct StickIdentity
             return filesystemUuid;
         }
         if (!label.empty()) {
-            return label + "-" + std::to_string(capacityBytes);
+            return idLabel() + "-" + std::to_string(capacityBytes);
         }
         return {};
     }
@@ -151,8 +155,11 @@ struct StickIdentity
         if (label.empty() || other.label.empty()) {
             return false;
         }
-        return label == other.label && capacityBytes == other.capacityBytes;
+        // Or as the id has it: one written down before #660 has only that.
+        return (label == other.label || idLabel() == other.idLabel()) && capacityBytes == other.capacityBytes;
     }
+
+    const std::string &idLabel() const { return labelInId.empty() ? label : labelInId; }
 
     // Whether the numbers of the two say that they are two sticks. Not the
     // opposite of isSameStick(): a number only one of them has, a label or

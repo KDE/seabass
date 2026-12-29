@@ -14,18 +14,23 @@
 // label A1 was relabelled SANDISK_1, and two sticks sharing a label is
 // the ordinary case on a desk with several of them.
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 #include <QCoreApplication>
 #include <QDir>
 
 #include "gui/stick_backup_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
 
 using seabass::gui::archiveFileNameForLabel;
 using seabass::gui::archiveFileNameFor;
 using seabass::gui::archivePathFor;
 using seabass::gui::archivePathForLabel;
 using seabass::gui::backupNameFor;
+using seabass::gui::existingArchivePathForLabel;
 using seabass::gui::shouldRecordBackupName;
 
 namespace
@@ -166,6 +171,25 @@ void testNamingABackupAfterItsStickLandsOnTheCollidedName()
     assert(archivePathForLabel(dir, label, 2) != archivePathForLabel(dir, label, 1));
 }
 
+// A backup made on Linux before #660 is called "MY_STICK.zip".
+void testABackupUnderTheNameLinuxGaveTheStick()
+{
+    const std::filesystem::path root = seabass::testing::scratchRoot() / "stick_backup_paths_test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    const QDir dir(QString::fromStdString(seabass::pathToGenericUtf8(root)));
+    const QString label = QStringLiteral("MY STICK");
+    const auto found = [&] { return QFileInfo(existingArchivePathForLabel(dir.path(), label)).fileName(); };
+    assert(found() == QStringLiteral("MY STICK.zip") && "none there: where a new one goes");
+    std::ofstream(root / "MYXSTICK.zip") << "x";
+    assert(found() == QStringLiteral("MY STICK.zip"));
+    std::ofstream(root / "MY_STICK.zip") << "x";
+    assert(found() == QStringLiteral("MY_STICK.zip"));
+    std::ofstream(root / "MY STICK.zip") << "x";
+    assert(found() == QStringLiteral("MY STICK.zip") && "the real name goes first");
+    std::filesystem::remove_all(root);
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -180,6 +204,7 @@ int main(int argc, char **argv)
     testTheFieldStartsOutHoldingTheStickName();
     testTheDefaultNameIsNotWrittenUntilAPreviewSaysItMay();
     testNamingABackupAfterItsStickLandsOnTheCollidedName();
+    testABackupUnderTheNameLinuxGaveTheStick();
     std::cout << "stick_backup_paths_test passed\n";
     return 0;
 }

@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "domain/stick_speed_advice.hpp"
+#include "infrastructure/media/volume_label.hpp"
 
 namespace seabass::infrastructure::system
 {
@@ -20,11 +21,14 @@ namespace seabass::infrastructure::system
 // sticks of one kind with one name.
 inline bool isFallbackStickIdentifier(std::string_view identifier, std::string_view stickLabel)
 {
-    if (identifier.size() < stickLabel.size() + 2 || identifier.substr(0, stickLabel.size()) != stickLabel
-        || identifier[stickLabel.size()] != '-') {
+    const std::size_t dash = identifier.rfind('-');
+    if (dash == std::string_view::npos || dash + 1 == identifier.size()
+        || identifier.find_first_not_of("0123456789", dash + 1) != std::string_view::npos) {
         return false;
     }
-    return identifier.substr(stickLabel.size() + 1).find_first_not_of("0123456789") == std::string_view::npos;
+    // On Linux with "_" for a space (labelForIdentifier()).
+    const std::string_view label = identifier.substr(0, dash);
+    return label == stickLabel || media::recordedLabelMayBe(label, stickLabel);
 }
 
 // Best-effort hardware facts about a mounted stick, resolved from its

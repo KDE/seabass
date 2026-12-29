@@ -93,6 +93,15 @@ inline std::string labelFromUdev(std::string_view encoded, std::string_view plai
     return label.empty() ? std::string(plain) : label;
 }
 
+// The name in the identifier of a stick without a volume number, which is
+// its label and size: udev's own spelling, as it always was, so that what is
+// kept under it is still found. `label` itself when it is not the volume's
+// (a folder's, a model's) or udev says nothing.
+inline std::string labelForIdentifier(const std::string &label, std::string_view encoded, std::string_view plain)
+{
+    return !plain.empty() && label == labelFromUdev(encoded, plain) ? std::string(plain) : label;
+}
+
 // Whether `recorded`, a stick's name as Seabass wrote it down, can be that
 // of a stick called `name`. On Linux it was udev's ID_FS_LABEL until #660:
 // one "_" for every run of blanks, and for a character that is no UTF-8.

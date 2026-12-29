@@ -247,6 +247,34 @@ void labelAndSizeFindItByTheLibrary(const fs::path &root)
     assert(takeCertainArchive(options) && options.archivePath == mine);
 }
 
+// A backup made before #660 has "MY_STICK" for a stick called "MY STICK",
+// in its file name and inside.
+void aBackupWithAnUnderscoreForTheSpace(const fs::path &root)
+{
+    const fs::path dir = root / "backups";
+    fs::create_directories(dir);
+    const fs::path stick = makeStick(root, "one");
+    const fs::path old = backUp(stick, dir / "MY_STICK.zip", "uuid-one", "MY_STICK");
+    assert(findStickArchive(dir, "uuid-one", "MY STICK") == old);
+    BackupStickOptions options;
+    options.stickRoot = stick;
+    options.archivePath = dir / "MY STICK.zip";
+    options.stickIdentifier = "uuid-one";
+    options.stickLabel = "MY STICK";
+    assert(takeCertainArchive(options) && options.archivePath == old && "updated, not made a second time");
+
+    // Without a number: named as one that may be this stick's.
+    const fs::path other = root / "without a number";
+    fs::create_directories(other);
+    const fs::path weak = backUp(stick, other / "MY_STICK.zip", "MY_STICK-1000", "MY_STICK");
+    fs::path possible;
+    assert(findStickArchive(other, "MY_STICK-1000", "MY STICK", {}, &possible).empty() && possible == weak);
+    // Another name is another name.
+    std::vector<fs::path> undecided;
+    assert(findStickArchive(other, "MY-STICK-1000", "MY-STICK", {}, &possible, &undecided).empty());
+    assert(possible.empty() && undecided.empty());
+}
+
 }  // namespace
 
 int main()
@@ -266,6 +294,7 @@ int main()
         {"a backup that may be another stick's is not taken", aBackupThatMayBeAnotherSticksIsNotTaken},
         {"the legacy backup is updated in place", theLegacyBackupIsUpdatedInPlace},
         {"label and size: found by the library", labelAndSizeFindItByTheLibrary},
+        {"an underscore for the space in its stick's name", aBackupWithAnUnderscoreForTheSpace},
     };
     for (const Case &c : cases) {
         // A case's name says what it checks, with a ":" now and then, which

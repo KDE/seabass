@@ -13,6 +13,7 @@
 
 #include "application/use_cases/plan_engine_update.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/media/volume_label.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -68,7 +69,11 @@ inline QString storedTrackFileOnSticks(const QString &relativePath, const QStrin
     for (const bool sameLabel : {true, false}) {
         for (const QVariant &entry : libraries) {
             const QVariantMap library = entry.toMap();
-            if ((library.value(QStringLiteral("label")).toString() == stickLabel) != sameLabel) {
+            const QString label = library.value(QStringLiteral("label")).toString();
+            // A row backed up before #660 can have "_" for a space.
+            if ((label == stickLabel
+                 || infrastructure::media::recordedLabelMayBe(stickLabel.toStdString(), label.toStdString()))
+                != sameLabel) {
                 continue;
             }
             const QString root = stickRootOf(library.value(QStringLiteral("catalogPath")).toString());

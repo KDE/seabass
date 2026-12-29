@@ -5,7 +5,10 @@
 #pragma once
 
 #include <QDir>
+#include <QFileInfo>
 #include <QString>
+
+#include "infrastructure/media/volume_label.hpp"
 
 namespace seabass::gui
 {
@@ -117,6 +120,24 @@ inline QString archivePathFor(const QString &backupDirectory, const QString &bac
 inline QString archivePathForLabel(const QString &backupDirectory, const QString &stickLabel, int attempt)
 {
     return QDir(backupDirectory).filePath(archiveFileNameForLabel(stickLabel, attempt));
+}
+
+// That path, or the backup made before #660 under the name Linux gave the
+// stick then, "MY_STICK.zip" for "MY STICK", when only that one is there.
+inline QString existingArchivePathForLabel(const QString &backupDirectory, const QString &stickLabel)
+{
+    const QString path = archivePathForLabel(backupDirectory, stickLabel);
+    if (QFileInfo::exists(path)) {
+        return path;
+    }
+    const QDir directory(backupDirectory);
+    const std::string name = QFileInfo(path).completeBaseName().toStdString();
+    for (const QString &file : directory.entryList({QStringLiteral("*.zip")}, QDir::Files, QDir::Name)) {
+        if (infrastructure::media::recordedLabelMayBe(QFileInfo(file).completeBaseName().toStdString(), name)) {
+            return directory.filePath(file);
+        }
+    }
+    return path;
 }
 
 }  // namespace seabass::gui
