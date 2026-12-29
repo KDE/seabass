@@ -460,6 +460,147 @@ void testNoPlaceForIt()
            "a move back is asked");
 }
 
+std::size_t rowsOf(const EngineUpdateProposal &p)
+{
+    return p.playlistsToCreate.size() + p.playlistsToRename.size() + p.playlistsToDelete.size() + p.membership.size()
+        + p.conflicts.size() + p.engineOwnKept.size();
+}
+
+// `renamed` made of `was` in Seabass, then `exported` by rekordbox and synced
+// twice: Engine has `want` after the first Sync, and the second has nothing
+// left to do. `questions`: how many each Sync asks.
+void check(const std::string &what, const Lists &was, const Lists &renamed, const Lists &exported, const Engine &want,
+           std::size_t questions = 0)
+{
+    RekordboxBaseline record = read(was, 10);
+    save(record, was, renamed, 10);
+    Engine engine = engineOf(renamed);
+    const auto first = sync(record, exported, engine, 20);
+    expect(first.playlistsToRename.empty() && first.playlistsToDelete.empty(), what + ": no rename and no delete");
+    expect(first.conflicts.size() == questions, what + ": " + std::to_string(first.conflicts.size()) + " questions");
+    if (engine != want) {
+        for (const auto &[path, node] : engine) {
+            std::cerr << "  " << path << (node.folder ? "/" : "") << ":";
+            for (const auto &member : node.members) {
+                std::cerr << " " << member;
+            }
+            std::cerr << "\n";
+        }
+    }
+    expect(engine == want, what + ": Engine as wanted");
+    const auto second = sync(record, exported, engine, 21);
+    expect(rowsOf(second) == questions && second.conflicts.size() == questions,
+           what + ": the second Sync has " + std::to_string(rowsOf(second)) + " rows");
+    expect(engine == want, what + ": the second Sync changes nothing");
+    for (const List &list : renamed) {
+        expect(pathIn(record, list.id) == joined(titlesOf(renamed, list)),
+               what + ": recorded as " + pathIn(record, list.id));
+    }
+}
+
+void testWhatRekordboxAdds()
+{
+    const Lists renamed = with(Old, 12, 0, "New");
+    check("nothing else", Old, renamed, Old, engineOf(renamed));
+
+    Lists exported = Old;
+    exported[0].members = {"a.mp3", "d.mp3", "b.mp3"};
+    Engine want = engineOf(renamed);
+    want["New"].members = exported[0].members;
+    check("a track put in", Old, renamed, exported, want);
+    exported[0].members = {"b.mp3"};
+    want["New"].members = exported[0].members;
+    check("a track taken out", Old, renamed, exported, want);
+    exported[0].members = {"b.mp3", "a.mp3"};
+    want["New"].members = exported[0].members;
+    check("another order", Old, renamed, exported, want);
+    exported[0].members = {"d.mp3", "e.mp3", "f.mp3"};
+    want["New"].members = exported[0].members;
+    check("every track replaced", Old, renamed, exported, want);
+}
+
+// The hardest one: rekordbox adds a track to the playlist Seabass renamed,
+// and makes a new one that has the new name. Engine's playlist of that name
+// is the renamed one, whichever of the two has the lower id.
+void testNewOneAtTheNewName()
+{
+    const Lists renamed = with(Old, 12, 0, "New");
+    for (const std::uint32_t id : {40u, 3u}) {
+        Lists exported = Old;
+        exported[0].members = {"a.mp3", "b.mp3", "d.mp3"};
+        exported.push_back({id, 0, "New", {"e.mp3", "f.mp3"}});
+        Engine want = engineOf(renamed);
+        want["New"].members = exported[0].members;
+        const std::string what = "a new playlist at the new name, id " + std::to_string(id);
+        check(what, Old, renamed, exported, want, 1);
+
+        RekordboxBaseline record = read(Old, 10);
+        save(record, Old, renamed, 10);
+        const auto p = planOf(exported, engineOf(renamed), record, 20);
+        expect(p.conflicts.size() == 1 && p.conflicts[0].header.key == "playlist:" + std::to_string(id)
+                   && p.conflicts[0].header.reasonText.find("\"Old\"") != std::string::npos,
+               what + ": the question is about the new one, and names both");
+        for (const auto &edit : p.membership) {
+            expect(edit.pdbId == 12 && edit.playlistPath == "New" && edit.header.checkedByDefault,
+                   what + ": the added track goes into the renamed one");
+        }
+    }
+
+    // A new one at the old name is just a new one.
+    Lists exported = Old;
+    exported.push_back({41, 0, "Old", {"e.mp3"}});
+    Engine want = engineOf(renamed);
+    want["Old"] = {false, {"e.mp3"}};
+    check("a new playlist at the old name", Old, renamed, exported, want);
+}
+
+void testFoldersAndMoves()
+{
+    const Lists crate = with(Old, 20, 0, "Crate");
+    Lists exported = Old;
+    exported[2].members = {"c.mp3", "d.mp3"};
+    exported.push_back({42, 20, "Third", {"e.mp3"}});
+    Engine want = engineOf(crate);
+    want["Crate/Inside"].members = exported[2].members;
+    want["Crate/Third"] = {false, {"e.mp3"}};
+    check("what rekordbox puts into a renamed folder", Old, crate, exported, want);
+
+    const Lists moved = with(Old, 12, 20, "Old");
+    exported = Old;
+    exported[0].members = {"a.mp3", "b.mp3", "d.mp3"};
+    want = engineOf(moved);
+    want["Folder/Old"].members = exported[0].members;
+    check("a moved playlist", Old, moved, exported, want);
+
+    // Into a folder made in Seabass, which the export does not have.
+    Lists made = with(Old, 12, 50, "Old");
+    made.push_back({50, 0, "Made", {}, true});
+    want = engineOf(made);
+    want["Made/Old"].members = exported[0].members;
+    check("moved into a new folder", Old, made, exported, want);
+
+    // The folder it is in renamed as well, and two that swapped their names.
+    const Lists both = with(with(Old, 20, 0, "Crate"), 21, 20, "Within");
+    check("a playlist and its folder", Old, both, Old, engineOf(both));
+    Lists two = Old;
+    two.push_back({13, 0, "Other", {"e.mp3"}});
+    const Lists swapped = with(with(two, 12, 0, "Other"), 13, 0, "Old");
+    check("two names swapped", two, swapped, two, engineOf(swapped));
+}
+
+// Engine's renamed back on the player, or in Browse: one name in both.
+void testRenamedBackInEngine()
+{
+    RekordboxBaseline record = read(Old, 10);
+    save(record, Old, with(Old, 12, 0, "New"), 10);
+    Lists exported = Old;
+    exported[0].members = {"a.mp3", "b.mp3", "d.mp3"};
+    Engine engine = engineOf(Old);
+    const auto p = sync(record, exported, engine, 20);
+    expect(p.playlistsToCreate.empty() && p.conflicts.empty() && engine == engineOf(exported),
+           "Engine has the old name again: paired there");
+}
+
 }  // namespace
 
 int main()
@@ -469,6 +610,10 @@ int main()
     testNothingTicked();
     testFolder();
     testNoPlaceForIt();
+    testWhatRekordboxAdds();
+    testNewOneAtTheNewName();
+    testFoldersAndMoves();
+    testRenamedBackInEngine();
     assert(failed == 0);
     std::cout << "playlists_renamed_here OK\n";
     return 0;
