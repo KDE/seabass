@@ -37,6 +37,9 @@ public:
     // The folder library at `mountPoint` was closed: a task waiting to
     // write it ends.
     void announceLibraryClosed(const QString &mountPoint);
+    // The backup browsed at `root` is about to be closed: the player lets go
+    // of a song from it (#621).
+    void announceBrowsedBackupClosing(const QString &root) { emit browsedBackupClosing(root); }
     // A write rewrote what is on a stick after the page that made it had
     // gone, so nobody was left to ask for a re-detect. MediaController
     // listens.
@@ -48,6 +51,7 @@ public:
 
 signals:
     void fileGoing(const QString &path);
+    void browsedBackupClosing(const QString &root);
     void stickGone(const QString &mountPoint);
     // Any stick: whether it is the one that went is for the listener.
     // `identityStrength` and `strongId` as announceStickBack() was given

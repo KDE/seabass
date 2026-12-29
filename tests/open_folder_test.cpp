@@ -36,10 +36,14 @@
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
+#include "gui/stick_events.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/paths/read_access.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_writer.hpp"
 
 namespace fs = std::filesystem;
 using seabass::gui::DetectedStickListModel;
@@ -574,6 +578,52 @@ int main(int argc, char **argv)
         assert(controller.libraryIdForMountPoint(backslashed) == id);
         assert(controller.libraryIdForMountPoint(pathToQString(rbOnly) + QStringLiteral("/")) == id);
         std::cout << "case 14 (a page's path finds its stick by any spelling) OK\n";
+    }
+
+    // A browsed backup that is closed, or replaced by another library, is
+    // let go of: the player hears of it first, and a read that comes late
+    // does not keep the archive open again (#621). Opened again, its reader
+    // is kept as before.
+    {
+        namespace rb = seabass::infrastructure::rekordbox;
+        namespace zip = seabass::infrastructure::stick_backup;
+        const fs::path archive = scratch / "TOURSTICK.zip";
+        {
+            zip::PosixArchiveFile file(archive, zip::PosixArchiveFile::OpenMode::ReadWrite);
+            zip::Zip64Writer writer(file, {});
+            writer.addDirectory("PIONEER/", 1);
+            writer.finish("{}", "manifest.json", 1);
+        }
+        const std::string archiveName = pathToUtf8(archive);
+        // Kept for the next reader, not only for this one.
+        const auto kept = [&archiveName] {
+            const auto reader = rb::sharedArchiveReaderFor(archiveName);
+            assert(reader && "the archive opens");
+            return reader.use_count() > 1;
+        };
+        const fs::path browsed = scratch / "browsed-and-closed";
+        makeStickShapedFolder(browsed, true, false);
+        assert(seabass::infrastructure::local::writeBrowsedBackupMarker(browsed, archive, browsed));
+        QObject listener;
+        QStringList closing;
+        QObject::connect(&seabass::gui::StickEvents::instance(), &seabass::gui::StickEvents::browsedBackupClosing,
+                         &listener, [&closing](const QString &root) { closing << root; });
+
+        MediaController controller;
+        assert(controller.openFolder(pathToQString(browsed)).isEmpty());
+        assert(kept() && "browsed: one reader for all");
+        controller.closeFolder(pathToQString(browsed));
+        assert(closing == QStringList{pathToQString(browsed)} && "the player is told");
+        assert(!kept() && "closed: a late read keeps nothing");
+        assert(!kept() && "nor the next one");
+
+        assert(controller.openFolder(pathToQString(browsed)).isEmpty());
+        assert(kept() && "opened again: shared again");
+        assert(controller.openFolder(pathToQString(rbOnly)).isEmpty());
+        assert(closing.size() == 2 && !kept() && "another library in its place closes it too");
+        controller.closeFolder(pathToQString(rbOnly));
+        assert(closing.size() == 2 && "a folder that is no backup closes none");
+        std::cout << "case 15 (a closed backup is let go of, and stays so) OK\n";
     }
 
     fs::remove_all(scratch);

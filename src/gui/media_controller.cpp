@@ -1457,6 +1457,9 @@ QString MediaController::openFolder(const QString &path, const QString &label)
         releaseBrowsedBackup(before->mountPoint);
         m_openedFolderListed = false;
     }
+    if (const auto archive = infrastructure::local::browsedBackupArchive(dir)) {
+        infrastructure::rekordbox::archiveSourceOpened(pathToUtf8(*archive));
+    }
     setOpenedLibrary(std::move(folder));
     storeFolder(m_openedFolders.back());
     detectAfterFolderChange();
@@ -1549,8 +1552,10 @@ void MediaController::announceOpenedFolder(const application::DetectedStick &fol
 void MediaController::releaseBrowsedBackup(const std::string &folderPath)
 {
     // An open handle otherwise stays held until quit, and on Windows
-    // blocks replacing that archive with a newer generation.
+    // blocks replacing that archive with a newer generation. The player
+    // first, which would read it again (#621).
     if (auto archive = infrastructure::local::browsedBackupArchive(pathFromUtf8(folderPath))) {
+        StickEvents::instance().announceBrowsedBackupClosing(qtPathFromUtf8(folderPath));
         infrastructure::rekordbox::forgetArchiveSource(pathToUtf8(*archive));
     }
 }

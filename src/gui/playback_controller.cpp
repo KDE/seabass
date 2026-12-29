@@ -421,6 +421,12 @@ PlaybackController::PlaybackController(QObject *parent)
             stop();
         }
     });
+    // Its extract would play on, and its waveform open the closed backup again.
+    connect(&StickEvents::instance(), &StickEvents::browsedBackupClosing, this, [this](const QString &root) {
+        if (m_hasTrack && !readRefusedPlaceOf({root}, m_currentFilePath, m_currentLibraryPath).isEmpty()) {
+            stop();
+        }
+    });
 }
 
 PlaybackController::~PlaybackController()

@@ -387,6 +387,25 @@ bool waitUntil(Pred pred, int timeoutMs = seabass::tests::HangLimitMs)
     return pred();
 }
 
+// Whether anything but the asker has `archive` open: its shared reader is
+// kept, or (where the system tells) a file handle of this process is on it.
+bool archiveIsHeldOpen(const fs::path &archive)
+{
+#ifdef Q_OS_LINUX
+    std::error_code ec;
+    const fs::path file = fs::canonical(archive);
+    for (const auto &handle : fs::directory_iterator("/proc/self/fd", ec)) {
+        std::error_code gone;
+        if (fs::read_symlink(handle.path(), gone) == file && !gone) {
+            return true;
+        }
+    }
+#endif
+    const auto reader = seabass::infrastructure::rekordbox::sharedArchiveReaderFor(seabass::pathToUtf8(archive));
+    assert(reader);
+    return reader.use_count() > 1;
+}
+
 // Runs the event loop for `ms`, whatever happens meanwhile.
 void runEventsFor(int ms)
 {
@@ -2287,6 +2306,60 @@ int main(int argc, char **argv)
         assert(player.bpm() == 0.0);
         assert(player.musicKey().isEmpty());
         player.stop();
+    });
+
+    // #621: closing the backup, as MediaController does it, stops a song
+    // from it, and what is read of it later does not keep it open: on
+    // Windows Compact could not replace it then.
+    runCase("case 49 (a closed backup stays closed, whatever is read of it later)", [&] {
+        namespace rb = seabass::infrastructure::rekordbox;
+        const QString library = QString::fromStdString(seabass::pathToUtf8(cachePioneer));
+        const std::string archive =
+            seabass::pathToUtf8(*seabass::infrastructure::local::browsedBackupArchive(cache));
+        CoverCache covers(QString::fromStdString(seabass::pathToUtf8(scratch / "closed-covers.db")));
+        PlaybackController player;
+        const auto loadIt = [&] {
+            player.load(QStringLiteral("rekordbox"), library, QString::fromStdString(rbSourceId),
+                        QString::fromStdString(rbFilePath), QStringLiteral("t"), QString(), QString(), QVariantList{},
+                        QString(), false);
+            assert(waitUntil([&] { return !player.extractingAudio(); }));
+            assert(player.errorMessage().isEmpty());
+        };
+        const auto readIt = [&] {
+            int answers = 0;
+            const auto counting = QObject::connect(&player, &PlaybackController::detailWaveformChanged, &player,
+                                                   [&] { ++answers; });
+            player.requestDetailWaveform();
+            assert(waitUntil([&] { return answers > 0; }));
+            QObject::disconnect(counting);
+            assert(!covers.cover(QString::fromStdString(rbArtworkPath), 0).isNull());
+        };
+        loadIt();
+        readIt();
+        assert(archiveIsHeldOpen(archivePath) && "one reader for all, while the backup is browsed");
+
+        // Another library's song is not this one's business.
+        seabass::gui::StickEvents::instance().announceBrowsedBackupClosing(
+            QString::fromStdString(seabass::pathToUtf8(damaged)));
+        assert(player.hasTrack());
+        seabass::gui::StickEvents::instance().announceBrowsedBackupClosing(
+            QString::fromStdString(seabass::pathToUtf8(cache)));
+        assert(!player.hasTrack() && "the song from the backup stops as it closes");
+        rb::forgetArchiveSource(archive);
+        assert(waitUntil([&] { return !archiveIsHeldOpen(archivePath); }));
+
+        // Late: a row still shown is clicked, its waveform and cover asked for.
+        loadIt();
+        readIt();
+        player.stop();
+        assert(waitUntil([&] { return !archiveIsHeldOpen(archivePath); }));
+
+        // Browsed again, it is shared again.
+        rb::archiveSourceOpened(archive);
+        assert(!covers.cover(QString::fromStdString(rbArtworkPath), 0).isNull());
+        assert(archiveIsHeldOpen(archivePath));
+        rb::forgetArchiveSource(archive);
+        assert(!archiveIsHeldOpen(archivePath));
     });
 
     fs::remove_all(scratch);

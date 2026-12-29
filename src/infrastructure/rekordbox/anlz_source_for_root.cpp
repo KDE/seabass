@@ -9,6 +9,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string>
 
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -38,12 +40,14 @@ struct OpenedArchive
 
 std::mutex g_openedMutex;
 std::map<std::string, OpenedArchive> g_opened;
+// Closed since they were browsed: what still reads one keeps nothing open.
+std::set<std::string> g_closed;
 
 }  // namespace
 
 // The shared open reader for `archivePath`, opening the archive when no
-// fresh one is cached. Null when the archive cannot be opened or holds no
-// readable central directory.
+// fresh one is cached; the caller's own for a backup that was closed. Null
+// when the archive cannot be opened or holds no readable central directory.
 std::shared_ptr<const SharedArchiveReader> sharedArchiveReaderFor(const std::string &archivePath)
 {
     std::error_code ec;
@@ -90,6 +94,9 @@ std::shared_ptr<const SharedArchiveReader> sharedArchiveReaderFor(const std::str
     }
 
     std::lock_guard<std::mutex> lock(g_openedMutex);
+    if (g_closed.contains(archivePath)) {
+        return shared;  // maybe closed while this was opening
+    }
     auto it = g_opened.find(archivePath);
     if (it != g_opened.end() && it->second.size == size && it->second.mtime == mtime && it->second.shared) {
         return it->second.shared;  // someone else got there first; use theirs
@@ -119,7 +126,7 @@ std::shared_ptr<AnlzByteSource> openArchiveSource(const std::string &archivePath
         }
         return it->second.source;
     }
-    // The archive was reopened under us: build a source on the fresh reader.
+    // The archive was reopened under us, or is closed: a source on this reader.
     return std::make_shared<stick_backup::ArchiveAnlzSource>(
         shared->reader, "PIONEER/", shared->file, shared->readMutex);
 }
@@ -142,6 +149,13 @@ void forgetArchiveSource(const std::string &archivePath)
 {
     std::lock_guard<std::mutex> lock(g_openedMutex);
     g_opened.erase(archivePath);
+    g_closed.insert(archivePath);
+}
+
+void archiveSourceOpened(const std::string &archivePath)
+{
+    std::lock_guard<std::mutex> lock(g_openedMutex);
+    g_closed.erase(archivePath);
 }
 
 }  // namespace seabass::infrastructure::rekordbox
