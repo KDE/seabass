@@ -103,6 +103,7 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    readonly property var ownEdits: editHost
     function readAgain() {
         root.rescanInScope();
         cleanupController.refreshUnusedFiles(root.currentPath());

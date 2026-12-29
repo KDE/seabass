@@ -743,6 +743,26 @@ private:
     QStringList m_places;
 };
 
+// A change of the page `owner`.
+class OwnedChange : public seabass::gui::PendingChange
+{
+public:
+    OwnedChange(QString owner, int number) : m_owner(std::move(owner)), m_number(number) {}
+    QString id() const override { return QStringLiteral("test:owned-%1-%2").arg(m_owner).arg(m_number); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("a change of ") + m_owner; }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_owner;
+    int m_number;
+};
+
 class QuitChange : public seabass::gui::PendingChange
 {
 public:
@@ -1017,6 +1037,16 @@ public:
     {
         auto *edit = qobject_cast<seabass::gui::LibraryEditSession *>(session);
         return edit && edit->stage(std::make_unique<NeedsPlacesChange>(places));
+    }
+    // Stages `count` changes of the page `owner` on `session`.
+    Q_INVOKABLE bool stageAs(QObject *session, const QString &owner, int count)
+    {
+        auto *edit = qobject_cast<seabass::gui::LibraryEditSession *>(session);
+        bool all = edit != nullptr;
+        for (int i = 0; all && i < count; ++i) {
+            all = edit->stage(std::make_unique<OwnedChange>(owner, i));
+        }
+        return all;
     }
     Q_INVOKABLE void letQuitChangesGo(bool go) { quitChangesGo = go; }
     Q_INVOKABLE bool quitChangeIsHeld() const { return quitChangeHeld.load(); }

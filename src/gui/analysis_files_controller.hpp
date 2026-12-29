@@ -52,7 +52,7 @@ class AnalysisFilesController : public QObject
     // There is a result, of a whole scan or of one that was stopped.
     Q_PROPERTY(bool checked READ checked NOTIFY scanChanged)
     Q_PROPERTY(bool stopped READ stopped NOTIFY scanChanged)
-    // A save, an undo or a restore wrote to this stick since: what is listed may be
+    // A save, an undo, a restore or a player wrote to this stick since: what is listed may be
     // mended by now, or not be all.
     Q_PROPERTY(bool outdated READ outdated NOTIFY scanChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
@@ -95,6 +95,8 @@ public:
     Q_INVOKABLE void stop();
     // `tracks` in place of those met before, of the same stick.
     Q_INVOKABLE void noteMet(const QString &rekordboxPath, const QVariantList &tracks);
+    // The stick is another one than the last check read: that is outdated().
+    Q_INVOKABLE void stickChanged();
 
 signals:
     void busyChanged();

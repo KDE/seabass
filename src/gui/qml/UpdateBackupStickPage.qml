@@ -55,7 +55,16 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
-    function readAgain() { root.compareWith(root.chosenKey); }
+    // The backup is not in the list while it is out: the comparison says so.
+    function readAgain() {
+        if (root.chosen !== null) {
+            root.compareWith(root.chosenKey);
+        } else if (root.comparedName.length > 0) {
+            root.controller.compare(root.rekordboxPath, root.enginePath, root.comparedPaths.rekordboxPath,
+                                    root.comparedPaths.enginePath);
+        }
+    }
+    readonly property var alsoReads: [root.comparedPaths.rekordboxPath, root.comparedPaths.enginePath]
 
     Component.onCompleted: {
         root.readOthers();

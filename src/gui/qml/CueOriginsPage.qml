@@ -79,6 +79,7 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    readonly property var ownEdits: editHost
     function readAgain() { root.controller.scan(root.rekordboxPath, root.enginePath); }
 
     Component.onCompleted: root.controller.scan(root.rekordboxPath, root.enginePath)

@@ -111,6 +111,7 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    readonly property var ownEdits: editHost
     function readAgain() { duplicatesController.scan(root.format, root.currentPath()); }
 
     Component.onCompleted: duplicatesController.scan(root.format, root.currentPath())

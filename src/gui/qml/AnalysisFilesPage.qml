@@ -64,6 +64,11 @@ Page {
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
     // A list the hub has already is as old as the hub's.
     readonly property bool showsReadBelow: root.sharedController !== null && root.checked
+    readonly property var ownEdits: editHost
+    // Its repairs are staged as Browse's edits, so those that waited before
+    // this page opened are counted: Read Again would discard them too.
+    property int stagedByOthers: 0
+    Component.onCompleted: root.stagedByOthers = editHost.ownPendingCount
     function readAgain() { root.check(); }
 
     function check() {
@@ -123,6 +128,7 @@ Page {
         // Dropped instead of saved: nothing is ready any more.
         function onDirtyChanged() {
             if (!editHost.dirty) {
+                root.stagedByOthers = 0;
                 root.outcome = null;
             }
         }

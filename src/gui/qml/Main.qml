@@ -854,7 +854,8 @@ ApplicationWindow {
         return candidates.filter(path => typeof path === "string" && path.length > 0);
     }
     // Tells the registry which sticks the open pages read, every page in the
-    // stack: going back shows the rows of the one underneath (#626).
+    // stack: going back shows the rows of the one underneath (#626). A page
+    // that reads a stick under another name than these lists it in alsoReads.
     function noteOpenPages() {
         const pages = [];
         for (let i = 0; i < stackView.depth; ++i) {
@@ -864,7 +865,7 @@ ApplicationWindow {
             }
             for (const path of [page.rekordboxPath, page.enginePath, page.pioneerRoot, page.targetRekordboxPath,
                                 page.targetEnginePath, page.targetMountPoint, page.sourceRekordboxPath,
-                                page.sourceEnginePath, page.libraryPath]) {
+                                page.sourceEnginePath, page.libraryPath, ...(page.alsoReads ?? [])]) {
                 if (typeof path === "string" && path.length > 0) {
                     pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path),
                                 showsReadBelow: page.showsReadBelow === true});
@@ -994,6 +995,11 @@ ApplicationWindow {
     // on its stick. A string, so only a change of the sticks asks.
     readonly property string restoreTargets: EditSessionRegistry.readRefusedPlaces.join("\n")
     onRestoreTargetsChanged: window.checkCurrentPageStick()
+    Connections {
+        target: stackView.currentItem
+        ignoreUnknownSignals: true
+        function onAlsoReadsChanged() { window.noteOpenPages(); }
+    }
     Connections {
         target: stackView
         function onDepthChanged() { window.noteOpenPages(); }

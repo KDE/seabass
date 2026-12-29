@@ -92,6 +92,7 @@ Page {
     // With the hub's controller it shows what the hub read, and the hub reads
     // it again for both.
     readonly property bool showsReadBelow: root.sharedController !== null
+    readonly property var ownEdits: editHost
     function readAgain() {
         const hub = root.showsReadBelow && root.StackView.view ? root.StackView.view.get(root.StackView.index - 1) : null;
         if (hub && typeof hub.readAgain === "function") {

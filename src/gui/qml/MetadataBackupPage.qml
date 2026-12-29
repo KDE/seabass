@@ -165,6 +165,8 @@ Page {
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
     function leaveForStart() { root.requestLeave(() => root.StackView.view.pop(null)); }
+    // The stick picked here, which need not be the one it was opened from.
+    readonly property var alsoReads: controller.browsingStore ? [] : [controller.sourceLibraryPath]
 
     Component.onCompleted: {
         root.rebuildSourceModel();
@@ -203,6 +205,7 @@ Page {
     Connections {
         target: controller
         function onSourceChanged() {
+            EditSessionRegistry.pageReadsAgain(root);
             root.rebuildSourceModel();
             root.rememberedPlaylistApplied = false;
         }

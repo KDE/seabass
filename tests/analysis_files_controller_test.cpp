@@ -182,6 +182,12 @@ int main(int argc, char **argv)
     controller.scan(pioneer);
     waitUntilDone(controller);
     check(said(controller) + (controller.outdated() ? " old" : ""), all, "and can be made again after it");
+    // Changed on a player, as Library Health hears of it (#628).
+    controller.stickChanged();
+    check(controller.outdated() ? "old" : "", "old", "old once the stick was changed elsewhere");
+    controller.scan(pioneer);
+    waitUntilDone(controller);
+    check(said(controller) + (controller.outdated() ? " old" : ""), all, "and read again after that");
 
     // A backup restored on the stick writes it without a save, under such a
     // scope of its own: the same then, on another stick nothing.

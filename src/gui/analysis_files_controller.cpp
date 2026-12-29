@@ -173,7 +173,14 @@ void AnalysisFilesController::onWrite()
         forgetResult();
         setErrorMessage(tr("Seabass started to write to the stick, so the check was stopped. Check again when that has "
                            "finished."));
-    } else if (m_result && !m_outdated) {
+    } else {
+        stickChanged();
+    }
+}
+
+void AnalysisFilesController::stickChanged()
+{
+    if (m_result && !m_outdated) {
         m_outdated = true;
         emit scanChanged();
     }

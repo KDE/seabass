@@ -106,6 +106,7 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    readonly property var ownEdits: editHost
     function readAgain() { cleanupController.loadPendingDeletionsOnly(root.format, root.currentPath()); }
 
     // loadPendingDeletionsOnly(), not scan(): this page only ever shows

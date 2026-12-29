@@ -1017,8 +1017,15 @@ TestCase {
         QtObject {
             property int pendingCount: 2
             property bool writing: false
+            // As the page's EditSessionHost.
+            readonly property int ownPendingCount: pendingCount
+            readonly property bool ownsStagedChanges: pendingCount > 0
+            readonly property string feature: "addcue"
             property int discards: 0
-            function discard() { discards++; pendingCount = 0; }
+            property int questions: 0
+            function discardOwn() { discards++; pendingCount = 0; return true; }
+            function discardThen(after) { questions++; }
+            function pageNameFor(owner) { return "Browse Library"; }
         }
     }
 
@@ -1056,6 +1063,7 @@ TestCase {
         compare(button.text, "Read Again");
         const session = createTemporaryObject(stagedSession, testCase);
         line.session = session;
+        line.edits = session;
         compare(line.text, "This stick was changed since this page read it. Your 2 unsaved changes are discarded when "
                 + "you read again. If you save first, tracks that changed since are left alone.");
         compare(button.text, "Discard and Read Again");
@@ -1069,6 +1077,7 @@ TestCase {
         stackView.pop(StackView.Immediate);
         tryCompare(stackView, "currentItem", page, 5000);
         line.session = session;
+        line.edits = session;
         button.clicked();
         compare(session.discards, 1);
         tryCompare(line, "visible", false, 5000);
@@ -1087,6 +1096,123 @@ TestCase {
         tryCompare(stackView, "currentItem", page, 5000);
         tryCompare(line, "visible", true, 5000, "the page under it is as old");
         media.closeFolder(stick);
+    }
+
+    Component {
+        id: repairPage
+        Item {
+            property string rekordboxPath
+            property int stagedByOthers: 3
+            property var ownEdits: null
+            property int reads: 0
+            function readAgain() { reads++; }
+        }
+    }
+
+    // #628: reading again discards what the page in front staged, and not
+    // what waits for Save on the page under it.
+    function test_o4_readAgainLeavesAnotherPagesChanges() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const line = findChild(win, "oldRowsLine");
+        const button = findChild(line, "oldRowsButton");
+        const stick = controllerFixture.jobStick("BESIDE");
+        const media = EditSessionRegistry.mediaController;
+        openBrowse(win, "BESIDE", stick);
+        const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        const page = stackView.push("qrc:/qt/qml/SeabassGui/src/gui/qml/PendingDeletionsPage.qml",
+            {stickLabel: "BESIDE", rekordboxPath: stick + "/PIONEER", enginePath: ""}, StackView.Immediate);
+        verify(page !== null);
+        tryCompare(stackView, "currentItem", page, 5000);
+        const comesBackChanged = () => {
+            wait(500);
+            media.stickRemoved(id, "BESIDE");
+            verify(stickFixture.touchNew(stick + "/PIONEER/rekordbox/exportExt.pdb"));
+            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/exportExt.pdb"));
+            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/export.pdb"));
+            media.stickReturned(id, "folder", stick);
+        };
+        comesBackChanged();
+        tryCompare(line, "visible", true, 5000);
+        const session = page.ownEdits.session;
+        verify(session !== null);
+        verify(controllerFixture.stageAs(session, "addcue", 2), "cues staged in Browse");
+        compare(line.text, "This stick was changed since this page read it.", "none of this page's");
+        compare(button.text, "Read Again");
+        verify(controllerFixture.stageAs(session, "free-up-space", 1));
+        verify(line.text.indexOf(" Your unsaved change is discarded when you read again. ") > 0, line.text);
+        compare(button.text, "Discard and Read Again");
+        button.clicked();
+        compare(session.pendingCountOf("free-up-space"), 0);
+        compare(session.pendingCountOf("addcue"), 2, "Browse's cues are still there");
+        tryCompare(line, "visible", false, 5000);
+        session.discard();
+
+        // A page whose changes are staged as another page's says how many
+        // of them are that one's, and asks.
+        const repairs = stackView.push(repairPage, {rekordboxPath: stick + "/PIONEER"}, StackView.Immediate);
+        tryCompare(stackView, "currentItem", repairs, 5000);
+        comesBackChanged();
+        tryCompare(line, "visible", true, 5000);
+        const edits = createTemporaryObject(stagedSession, testCase, {pendingCount: 5});
+        line.edits = edits;
+        verify(line.text.indexOf(" Your 5 unsaved changes are discarded when you read again, 3 of them from Browse Library. ") > 0,
+               line.text);
+        button.clicked();
+        compare([edits.questions, edits.discards, repairs.reads], [1, 0, 0], "asked, and nothing done yet");
+        edits.pendingCount = 3;
+        compare(button.text, "Read Again", "only the other page's are left");
+        button.clicked();
+        compare([edits.questions, edits.discards, repairs.reads], [1, 0, 1]);
+        stackView.pop(null, StackView.Immediate);
+        media.closeFolder(stick);
+    }
+
+    // #628: a page's second stick, picked on the page itself.
+    function test_o5_theOtherStickOfAPage_data() {
+        return [
+            {tag: "update backup", page: "UpdateBackupStickPage", button: "Read Again"},
+            {tag: "metadata backup", page: "MetadataBackupPage", button: "Back to the stick list"},
+        ];
+    }
+    function test_o5_theOtherStickOfAPage(data) {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const line = findChild(win, "oldRowsLine");
+        const media = EditSessionRegistry.mediaController;
+        const main = controllerFixture.jobStick("MAINONE");
+        const other = controllerFixture.jobStick("OTHERONE");
+        compare(media.openFolder(main), "");
+        compare(media.openFolder(other), "");
+        const mainId = EditSessionRegistry.libraryIdForPath(main + "/PIONEER");
+        const properties = {stickLabel: "MAINONE", rekordboxPath: main + "/PIONEER", enginePath: "", mediaController: media};
+        const metadata = data.page === "MetadataBackupPage";
+        if (metadata) {
+            properties.libraryId = mainId;
+            properties.appSettingsController = pageSettings;
+        }
+        const page = stackView.push("qrc:/qt/qml/SeabassGui/src/gui/qml/" + data.page + ".qml", properties, StackView.Immediate);
+        verify(page !== null);
+        tryCompare(stackView, "currentItem", page, 5000);
+        if (metadata) {
+            const picker = findChild(page, "sourcePicker");
+            picker.activated(page.sourceModel.findIndex(entry => entry.catalogPath === other + "/PIONEER"));
+        } else {
+            page.compareWith(page.others.find(entry => entry.rekordboxPath === other + "/PIONEER").key);
+        }
+        tryVerify(() => page.alsoReads.indexOf(other + "/PIONEER") >= 0, 5000, "the page names it");
+        wait(500);
+        const id = EditSessionRegistry.libraryIdForPath(other + "/PIONEER");
+        media.stickRemoved(id, "OTHERONE");
+        verify(stickFixture.touchNew(other + "/PIONEER/rekordbox/exportExt.pdb"));
+        verify(stickFixture.touch(other + "/PIONEER/rekordbox/exportExt.pdb"));
+        verify(stickFixture.touch(other + "/PIONEER/rekordbox/export.pdb"));
+        media.stickReturned(id, "folder", other);
+        tryCompare(line, "visible", true, 5000);
+        compare(findChild(line, "oldRowsButton").text, data.button);
+        stackView.pop(null, StackView.Immediate);
+        media.closeFolder(other);
+        media.closeFolder(main);
     }
 
     // A music folder on the stick (#458), also one

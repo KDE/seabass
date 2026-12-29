@@ -457,6 +457,14 @@ TestCase {
         verify(files.stopped);
         verify(card.summary.startsWith("One track has a broken analysis file. The check was stopped after "), card.summary);
         compare(card.actionLabel, "Review broken files");
+
+        // #628: the stick was changed elsewhere and the hub reads again. The
+        // list is of the stick as it was.
+        verify(!files.outdated);
+        page.readAgain();
+        verify(files.checked && files.outdated, "not taken for what is there now");
+        tryVerify(() => !page.consistencyController.busy, 300000);
+        verify(files.outdated, "until it is asked to check again");
     }
 
     // The fixture's analysis files are not in the folders its paths give

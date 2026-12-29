@@ -139,7 +139,11 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
-    function readAgain() { root.runChecks(); }
+    function readAgain() {
+        // Not run again by itself, as it takes long.
+        analysisFiles.stickChanged();
+        root.runChecks();
+    }
 
     Component.onCompleted: root.runChecks()
 
