@@ -96,8 +96,3 @@ echo
 echo "Then, because the old one is public on both hosts and a replacement"
 echo "commit does not remove it from history, decide whether the old blobs"
 echo "need stripping from history too."
-echo
-echo "Afterwards the known-dirty exceptions come out: knownDirtyFixtureFiles"
-echo "in tests/anonymization_verifier_test.cpp, and WILL_FAIL on"
-echo "anonymized_fixture_is_clean_test in CMakeLists.txt. Both are written"
-echo "to fail once the fixture is clean, so the suite will tell you."

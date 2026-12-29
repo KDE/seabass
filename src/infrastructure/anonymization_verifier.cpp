@@ -779,12 +779,8 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             return;
         }
         // generic_string(), not string(): this path becomes part of a
-        // problem message compared against a hardcoded, forward-slash
-        // known-baseline list (tests/anonymization_verifier_test.cpp's
-        // knownDirtyFixtureFiles) and shown to a contributor -- a native
-        // backslash path on Windows matched neither, and the test's own
-        // "clean copy, beyond the known baseline" case saw the two
-        // already-documented leaks as new ones on every Windows run.
+        // problem message, which reads alike on every platform
+        // (tests/anonymization_verifier_test.cpp compares whole ones).
         const std::string relative = pathToGenericUtf8(fs::relative(entry.path(), root, ec));
         const std::string name = pathToUtf8(entry.path().filename());
         // MANIFEST.txt is prose on purpose -- it is the page explaining to
