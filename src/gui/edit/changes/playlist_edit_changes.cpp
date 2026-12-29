@@ -5330,7 +5330,8 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                           .arg(m_title, QString::fromStdString(m_playlist), spokenLibraries(folders)));
     }
     if (const auto add = notTaken.find(m_playlist); add != notTaken.end()) {
-        add->second.gone = !gone.isEmpty() && folders.isEmpty() && childNotes.isEmpty() && notTold.beside.empty();
+        add->second.gone = !gone.isEmpty() && gone.size() == libraries.size()
+            && folders.isEmpty() && childNotes.isEmpty() && notTold.beside.empty();
     }
     for (const auto &why : childNotes) {
         ctx.log().record("playlist-add: \"" + m_filePath + "\" not added to \"" + m_playlist + "\" there: "
