@@ -88,8 +88,8 @@ TestCase {
     AppSettingsController { id: pageSettings }
 
     // The backup page of a new stick in the window, its preview back.
-    function openBackupPage(win, label, refused) {
-        const stick = controllerFixture.jobStick(label);
+    function openBackupPage(win, label, refused, root) {
+        const stick = root || controllerFixture.jobStick(label);
         verify(stick.length > 0, "the stick is made");
         const page = win.openStickBackup({stickLabel: label, rekordboxPath: stick + "/PIONEER", enginePath: ""});
         verify(page !== null);
@@ -190,7 +190,9 @@ TestCase {
     function test_a3_verifysQuestionIsAboutTheBackupItRead() {
         const win = makeWindow();
         const stackView = findChild(win, "stackView");
-        const first = openBackupPage(win, "JOBV");
+        // With a library that can be read: a folder has no identifier of its own,
+        // so that is what tells its backups from another stick's.
+        const first = openBackupPage(win, "JOBV", false, stickFixture.rekordboxOnlyStickCopy(fixtureRoot));
         const backUpAs = (page, name) => {
             const field = findChild(page, "backupNameField");
             if (name.length > 0) {
