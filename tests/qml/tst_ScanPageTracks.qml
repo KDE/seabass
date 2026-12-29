@@ -2776,4 +2776,82 @@ TestCase {
                     ["playlistSidebar", data.details ? "closeTrackPanelButton" : "matchingCloseButton"], 0), "");
         verify(t.list.width >= 40, "and there is some of the list left: " + t.list.width);
     }
+
+    // The line between two panes, dragged by dx.
+    function dragPaneEdge(t, edgeX, dx) {
+        const split = findChild(t.page, "browseSplit");
+        verify(waitForPolish(testCase.Window.window));
+        const y = split.height / 2;
+        mousePress(split, edgeX, y);
+        verify(split.resizing, "the line between the panes is held");
+        for (const part of [0.25, 0.5, 0.75, 1]) {
+            mouseMove(split, edgeX + dx * part, y);
+        }
+        mouseRelease(split, edgeX + dx, y);
+        tryCompare(split, "resizing", false);
+        verify(waitForPolish(testCase.Window.window));
+    }
+
+    // #616: a width the person gave a pane stays theirs. A narrower window or
+    // another panel may take of it for as long as there is no room.
+    function test_aDraggedPaneKeepsItsWidth() {
+        const t = makeDragPage();
+        const split = findChild(t.page, "browseSplit");
+        const sidebar = findChild(t.page, "playlistSidebar");
+        const details = findChild(t.page, "trackDetailPanel");
+        t.page.width = 1200;
+        tryCompare(sidebar, "width", 240);
+        dragPaneEdge(t, sidebar.width + 2, 60);
+        fuzzyCompare(sidebar.width, 300, 3, "dragged");
+        const dragged = sidebar.width;
+
+        t.page.width = 1100;
+        tryVerify(() => split.width > 1000 && split.width < 1100);
+        compare(sidebar.width, dragged, "in a narrower window");
+        details.showFor(t.controller.tracks.trackAt(1));
+        t.page.trackPanelOpen = true;
+        tryCompare(details, "width", 460);
+        compare(sidebar.width, dragged, "beside Track Details");
+
+        dragPaneEdge(t, details.x - 2, -50);
+        fuzzyCompare(details.width, 510, 3, "dragged");
+        const draggedDetails = details.width;
+        compare(sidebar.width, dragged, "beside Track Details dragged");
+
+        NarrowWindow.show(testCase, t.page, SystemFontMetrics, {width: 640, points: 0});
+        compare(NarrowWindow.settledProblems(testCase, t.page, ["playlistSidebar", "closeTrackPanelButton"], 0), "");
+        verify(t.list.width >= 40, "and there is some of the list left: " + t.list.width);
+
+        t.page.width = 1200;
+        tryCompare(details, "width", draggedDetails);
+        tryCompare(sidebar, "width", dragged);
+        t.page.trackPanelOpen = false;
+        tryCompare(details, "visible", false);
+        compare(sidebar.width, dragged, "Track Details closed");
+        t.page.playlistSidebarOpen = false;
+        tryCompare(sidebar, "visible", false);
+        t.page.playlistSidebarOpen = true;
+        t.page.trackPanelOpen = true;
+        tryCompare(sidebar, "width", dragged);
+        tryCompare(details, "width", draggedDetails);
+    }
+
+    // The same for Matching Tracks.
+    function test_aDraggedMatchingPanelKeepsItsWidth() {
+        const t = makeDragPage();
+        const pane = findChild(t.page, "matchingPanelPane");
+        t.page.width = 1200;
+        t.page.toggleAnchor(trackRow(t, 0));
+        tryVerify(() => pane.visible && Math.abs(pane.width - 456) < 1);
+        dragPaneEdge(t, pane.x - 2, -60);
+        fuzzyCompare(pane.width, 516, 3, "dragged");
+        const dragged = pane.width;
+        NarrowWindow.show(testCase, t.page, SystemFontMetrics, {width: 640, points: 0});
+        compare(NarrowWindow.settledProblems(testCase, t.page, ["playlistSidebar", "matchingCloseButton"], 0), "");
+        t.page.width = 1250;
+        tryCompare(pane, "width", dragged);
+        t.page.playlistSidebarOpen = false;
+        waitForRendering(t.page);
+        compare(pane.width, dragged, "the playlists closed");
+    }
 }

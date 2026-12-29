@@ -6264,15 +6264,45 @@ Page {
     // its menu, by a double click or Enter, closed by its own button, the same arrow or
     // the same menu entry. Sits between the track list and the Matching panel.
     property bool trackPanelOpen: false
-    // Beside an open panel in a narrow window the playlists and the details
-    // start less wide, so that the panel's right end is not off the page (#616).
-    readonly property real matchingLeastWidth: root.matchingPanelOpen && root.matchingPopup === null ? 420 : 0
-    readonly property real playlistsStartWidth: {
-        const panels = (root.trackPanelOpen ? 360 : 0) + root.matchingLeastWidth;
-        return panels > 0 ? Math.max(160, Math.min(240, root.width - panels - 120)) : 240;
+    // How wide the person dragged each pane, 0 until they do. The pane is that
+    // wide again as soon as there is room for it.
+    property real playlistsDragged: 0
+    property real detailsDragged: 0
+    property real matchingDragged: 0
+    // What the panes leave the track list: less where the person dragged a
+    // pane over it.
+    property real listLeastWidth: 120
+    readonly property bool matchingBeside: root.matchingPanelOpen && root.matchingPopup === null
+    // The panes' widths: as dragged, or as they start, and less where the
+    // right end of an open panel would be off the page (#616).
+    readonly property real playlistsWidth: Math.max(160, Math.min(root.playlistsDragged > 0 ? root.playlistsDragged : 240,
+        root.width - (root.trackPanelOpen ? 360 : 0) - (root.matchingBeside ? 420 : 0) - root.listLeastWidth))
+    readonly property real besidePlaylists: root.width - (root.playlistSidebarOpen ? root.playlistsWidth : 0) - root.listLeastWidth
+    readonly property real matchingWidth: Math.max(420, Math.min(root.matchingDragged > 0 ? root.matchingDragged : root.width * 0.38,
+        root.besidePlaylists - (root.trackPanelOpen ? 360 : 0)))
+    readonly property real detailsWidth: Math.max(360, Math.min(root.detailsDragged > 0 ? root.detailsDragged : 460,
+        root.besidePlaylists - (root.matchingBeside ? root.matchingWidth : 0)))
+    // The SplitView writes the width of a pane being dragged over the binding,
+    // which would take it back at its next change.
+    function keepDraggedWidths() {
+        const playlists = playlistSidebar.SplitView.preferredWidth;
+        const details = trackDetailPanel.SplitView.preferredWidth;
+        const matching = matchingPanelPane.SplitView.preferredWidth;
+        const dragged = [playlists !== root.playlistsWidth, details !== root.detailsWidth, matching !== root.matchingWidth];
+        if (dragged.indexOf(true) < 0) {
+            return;
+        }
+        root.listLeastWidth = Math.max(0, Math.min(120, browseColumn.width));
+        if (dragged[0]) {
+            root.playlistsDragged = playlists;
+        }
+        if (dragged[1]) {
+            root.detailsDragged = details;
+        }
+        if (dragged[2]) {
+            root.matchingDragged = matching;
+        }
     }
-    readonly property real detailsStartWidth: Math.max(360, Math.min(460,
-        root.width - (root.playlistSidebarOpen ? root.playlistsStartWidth : 0) - root.matchingLeastWidth - 120))
 
     // This page's list is the player's queue: next, previous and what
     // plays when a track ends are the rows of the list as it is sorted
@@ -7400,9 +7430,15 @@ Page {
         // which is exactly what let the panel's own content end up wider
         // than what was actually available on a narrower window.
         SplitView {
+            objectName: "browseSplit"
             Layout.fillWidth: true
             Layout.fillHeight: true
             orientation: Qt.Horizontal
+            onResizingChanged: {
+                if (!resizing) {
+                    root.keepDraggedWidths();
+                }
+            }
 
             handle: Rectangle {
                 objectName: "splitHandle"
@@ -7421,7 +7457,7 @@ Page {
             id: playlistSidebar
             objectName: "playlistSidebar"
             visible: root.playlistSidebarOpen
-            SplitView.preferredWidth: root.playlistsStartWidth
+            SplitView.preferredWidth: root.playlistsWidth
             SplitView.minimumWidth: 160
             padding: 0
             // The open import panel is wider than this pane, over the
@@ -9767,7 +9803,7 @@ Page {
             id: trackDetailPanel
             objectName: "trackDetailPanel"
             visible: root.trackPanelOpen
-            SplitView.preferredWidth: root.detailsStartWidth
+            SplitView.preferredWidth: root.detailsWidth
             SplitView.minimumWidth: 360
             addCueController: addCueController
             playbackController: root.playbackController
@@ -9792,8 +9828,8 @@ Page {
         Item {
             id: matchingPanelPane
             objectName: "matchingPanelPane"
-            visible: root.matchingPanelOpen && root.matchingPopup === null
-            SplitView.preferredWidth: Math.max(420, root.width * 0.38)
+            visible: root.matchingBeside
+            SplitView.preferredWidth: root.matchingWidth
             SplitView.minimumWidth: 420
         MatchingPage {
             id: matchingPage
