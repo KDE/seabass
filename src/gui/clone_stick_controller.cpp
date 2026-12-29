@@ -240,6 +240,7 @@ void CloneStickController::refreshPreview(bool restart)
     if (m_sourceRoot.isEmpty() || m_targetRoot.isEmpty() || m_cloning) {
         return;
     }
+    m_previewAfterRun = restart;
     // A preview still running for another configuration is superseded,
     // not queued behind; one for this configuration answers, unless a
     // clone just changed what it read (restart). It takes no token, so a
@@ -319,7 +320,11 @@ void CloneStickController::onPreviewFinished(const std::shared_ptr<PreviewResult
         map["restoreExtras"] = p.restore ? static_cast<qlonglong>(p.restore->extras) : -1;
         m_preview = map;
         m_blockedBy = result->blockedBy;
-        setErrorMessage(QString::fromStdString(p.error));
+        // Why the run ended stays said: nothing wrong in the preview after it
+        // is no answer to that.
+        if (!p.error.empty() || !m_previewAfterRun) {
+            setErrorMessage(QString::fromStdString(p.error));
+        }
     }
     emit previewChanged();
 }

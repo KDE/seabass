@@ -243,6 +243,7 @@ private:
     QString m_currentFile;
     QVariantMap m_result;
     QString m_errorMessage;
+    bool m_previewAfterRun = false;  // the preview being read is the one a run ends with
     QString m_statusMessage;
     application::CancellationToken m_cancel;
     QFutureWatcher<std::shared_ptr<RunResult>> m_runWatcher;

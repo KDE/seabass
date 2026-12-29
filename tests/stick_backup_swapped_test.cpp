@@ -31,6 +31,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
 #include "nothing_else_running.hpp"
@@ -1126,16 +1127,69 @@ void anotherTargetThanTheOnePicked()
         Fixture f;
         const fs::path target = f.root / "TARGET";
         writeFile(target / "of-this-stick.txt", "keep me");
+        // A plain folder, taken for a stick with no library on it: a restore
+        // makes no folder at a place that is no stick's (#308).
+        const fs::path control = f.root / "CONTROL";
+        seabass::infrastructure::paths::setStickRootRuleForTesting(
+            [target, control](const fs::path &root) { return root == target || root == control; });
+        writeFile(control / "of-this-stick.txt", "keep me");
         std::atomic<char> there = when == When::NoNumber || when == When::KnownLater ? '-' : 'T';
-        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&there, target](const QString &root) {
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&there, target, control](const QString &root) {
             seabass::gui::EditSessionRegistry::ProbedIdentity stick;
-            if (seabass::gui::pathFromQString(root) == target && there != '-') {
+            if (seabass::gui::pathFromQString(root) == control) {
+                stick.id = QStringLiteral("uuid-control");
+                stick.strong = true;
+            } else if (seabass::gui::pathFromQString(root) == target && there != '-') {
                 stick.id = there == 'O' ? QStringLiteral("uuid-O") : QStringLiteral("uuid-T");
                 stick.serial = there == 'T' ? QStringLiteral("serial-T") : QStringLiteral("serial-O");
                 stick.strong = true;
             }
             return stick;
         });
+        const auto sourceRead = [](const QString &) {
+            seabass::infrastructure::system::StickHardwareInfo info;
+            info.stickIdentifier = "uuid-A";
+            return info;
+        };
+        const auto waitFor = [](const seabass::gui::CloneStickController &clone) {
+            for (int i = 0; i < 3000 && clone.busy(); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!clone.busy());
+        };
+        const auto said = [](const seabass::gui::CloneStickController &clone) {
+            const QVariantMap result = clone.result();
+            return " (" + clone.errorMessage().toStdString() + " | " + result.value(QStringLiteral("status")).toString().toStdString()
+                   + " | " + result.value(QStringLiteral("message")).toString().toStdString() + " | "
+                   + result.value(QStringLiteral("writeErrors")).toStringList().join(QStringLiteral(", ")).toStdString() + ")";
+        };
+        // An exact copy: the source's library is there, and what was there is not.
+        const auto copiedTo = [](const seabass::gui::CloneStickController &clone, const fs::path &root) {
+            return clone.errorMessage().isEmpty()
+                   && clone.result().value(QStringLiteral("status")).toString().startsWith(QStringLiteral("cloned"))
+                   && fs::exists(root / "PIONEER" / "rekordbox" / "export.pdb") && fs::exists(root / "Contents" / "a.mp3")
+                   && !fs::exists(root / "of-this-stick.txt");
+        };
+        // First a stick nobody exchanges, beside it: only where that one is
+        // copied to does "not touched" say anything.
+        {
+            seabass::gui::CloneStickController::setStickReaderForTesting(sourceRead);
+            seabass::gui::CloneStickController clone;
+            clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(control),
+                            QStringLiteral("CONTROL"), pathToQString(f.root / "ControlBackups"));
+            waitFor(clone);
+            clone.start(true);
+            waitFor(clone);
+            const bool copied = copiedTo(clone, control);
+            expect(copied, what + ": a stick beside it is copied to" + said(clone));
+            if (!copied) {
+                seabass::infrastructure::paths::setStickRootRuleForTesting({});
+                seabass::gui::CloneStickController::setStickReaderForTesting({});
+                seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
+                continue;
+            }
+        }
         seabass::gui::CloneStickController::setStickReaderForTesting([&there, when](const QString &) {
             // Asked for the source once the run is under way.
             if (when == When::BetweenTheHalves) {
@@ -1146,43 +1200,34 @@ void anotherTargetThanTheOnePicked()
             return info;
         });
         seabass::gui::CloneStickController clone;
-        const auto wait = [&clone] {
-            for (int i = 0; i < 3000 && clone.busy(); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents);
-                QThread::msleep(10);
-            }
-            assert(!clone.busy());
-        };
+        const auto wait = [&clone, &waitFor] { waitFor(clone); };
         clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
                         QStringLiteral("TARGET"), pathToQString(f.backups));
         wait();
         there = when == When::BeforeStart ? 'O' : when == When::NotKnownNow || when == When::NoNumber ? '-' : when == When::CopyWithAnotherSerial ? 'C' : 'T';
         clone.start(true);
         wait();
-        const QString said = clone.errorMessage();
+        const QString why = clone.errorMessage();
         const bool untouched = fs::exists(target / "of-this-stick.txt") && !fs::exists(target / "PIONEER");
         if (when == When::SameOneBack || when == When::NoNumber) {
-            expect(said.isEmpty() && !untouched && fs::exists(target / "PIONEER"), what + ": copied to");
+            expect(copiedTo(clone, target), what + ": copied to" + said(clone));
         } else {
             expect(untouched, what + ": not touched");
-            expect(said.contains(QStringLiteral("The target was not touched."))
-                       && said.contains(when == When::NotKnownNow || when == When::KnownLater ? QStringLiteral("could not make sure")
+            expect(why.contains(QStringLiteral("The target was not touched."))
+                       && why.contains(when == When::NotKnownNow || when == When::KnownLater ? QStringLiteral("could not make sure")
                                                                   : QStringLiteral("Another stick is where USB stick TARGET was")),
-                   what + ": said, with a way on");
+                   what + ": said, with a way on" + said(clone));
             expect(fs::exists(f.archive) == (when == When::BetweenTheHalves), what + ": refused as early as it can be");
         }
         // The stick that was picked is back: the same page can go on.
         if (when == When::BeforeStart || when == When::BetweenTheHalves) {
-            seabass::gui::CloneStickController::setStickReaderForTesting([](const QString &) {
-                seabass::infrastructure::system::StickHardwareInfo info;
-                info.stickIdentifier = "uuid-A";
-                return info;
-            });
+            seabass::gui::CloneStickController::setStickReaderForTesting(sourceRead);
             there = 'T';
             clone.start(true);
             wait();
-            expect(clone.errorMessage().isEmpty() && fs::exists(target / "PIONEER"), what + ", then the picked one back: copied to");
+            expect(copiedTo(clone, target), what + ", then the picked one back: copied to" + said(clone));
         }
+        seabass::infrastructure::paths::setStickRootRuleForTesting({});
         seabass::gui::CloneStickController::setStickReaderForTesting({});
         seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
