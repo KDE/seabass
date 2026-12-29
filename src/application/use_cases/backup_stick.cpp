@@ -185,6 +185,11 @@ std::string salvageLogText(const BackupManifest &manifest, const std::vector<std
     return out;
 }
 
+// Said by a look at the backup and by a run that is refused, on the Stick
+// Backup and the Clone page alike.
+constexpr const char *BackupInUse = "Something is writing to this backup right now (a backup, a restore or a compaction). "
+                                    "Open this page again once that has finished.";
+
 // Only by a lock file that is there: looking makes none.
 bool isLocked(const fs::path &lockPath)
 {
@@ -375,8 +380,7 @@ struct OpenedArchive
                     const JournalState state = journal::read(PosixArchiveFile(journalPath, PosixArchiveFile::OpenMode::ReadOnly));
                     unfinished = state.kind == JournalState::Kind::Valid;
                     if (unfinished && !options.archiveHeldByCaller && isLocked(journal::lockPathFor(options.archivePath))) {
-                        error = "Something is writing to this backup right now (a backup, a restore or a compaction). "
-                                "Open this page again once that has finished.";
+                        error = BackupInUse;
                         return false;
                     }
                     if (!unfinished) {
@@ -1662,8 +1666,8 @@ BackupStickOutcome BackupStick::executeRun(const BackupStickOptions &options, Pr
     try {
         impl->lock = std::make_unique<infrastructure::backup::StickWriteLock>(
             journal::lockPathFor(options.archivePath));
-    } catch (const infrastructure::backup::StickBusyError &e) {
-        outcome.message = e.what();
+    } catch (const infrastructure::backup::StickBusyError &) {
+        outcome.message = BackupInUse;
         return outcome;
     } catch (const std::exception &e) {
         // Not "somebody else holds it" but "it could not be created":

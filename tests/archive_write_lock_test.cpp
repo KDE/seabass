@@ -163,10 +163,10 @@ int main()
         });
         assert(outcome.status == BackupOutcomeStatus::Complete);
         assert(secondResult.status == BackupOutcomeStatus::Failed);
-        if (secondResult.message.find("already writing") == std::string::npos) {
+        if (!secondResult.message.starts_with("Something is writing to this backup right now")) {
             std::cerr << "unexpected second-backup message: " << secondResult.message << "\n";
         }
-        assert(secondResult.message.find("already writing") != std::string::npos);
+        assert(secondResult.message.starts_with("Something is writing to this backup right now"));
         std::cout << "case 3 (a second backup refuses while the first is writing) OK\n";
     }
 

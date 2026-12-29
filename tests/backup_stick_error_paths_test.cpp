@@ -202,7 +202,9 @@ int main()
             StickWriteLock holder(journal::lockPathFor(f.archive));
             const BackupStickOutcome outcome = BackupStick::execute(f.options);
             assert(outcome.status == BackupOutcomeStatus::Failed);
-            assert(contains(outcome.message, "Another Seabass operation is already writing to this stick"));
+            assert(outcome.message == "Something is writing to this backup right now (a backup, a restore or a compaction). "
+                                      "Open this page again once that has finished."
+                   && "what is going on and what to do, no path of a lock");
             assert(!fs::exists(f.archive) && "a refused run starts no archive");
         }
         assert(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete);
