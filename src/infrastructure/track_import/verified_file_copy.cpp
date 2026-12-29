@@ -276,6 +276,9 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
             if (ec == std::errc::no_such_file_or_directory) {
                 return copyGone();
             }
+            // fail() takes away what is there now, a file or an empty folder:
+            // the name is an import's own, and a file left there would go at
+            // the next import. A folder with something in it stays.
             return fail("could not place " + name + ": "
                         + (ec ? ec.message() : std::string("another program changed its temporary file")));
         }

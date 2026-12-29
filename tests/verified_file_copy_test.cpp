@@ -138,10 +138,11 @@ int main()
         assert(!result.copied && result.error.find("another program changed its temporary file") != std::string::npos);
         assert(!fs::exists(stick / "Contents" / "swapped.mp3"));
 
-        // Gone, as when the stick is pulled: that is nobody's change.
         fs::path swapped = stick / "Contents" / "swapped.mp3";
         swapped += ImportTempSuffix;
-        fs::remove(swapped);
+        assert(!fs::exists(swapped) && "nothing is left at the temporary name either");
+
+        // Gone, as when the stick is pulled: that is nobody's change.
         seabass::infrastructure::beforePlacingWrittenFileForTesting = [](const fs::path &temp) { fs::remove(temp); };
         const FileCopyResult gone = copyFileVerified(computer / "swapped.mp3", stick / "Contents" / "swapped.mp3", {});
         seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
