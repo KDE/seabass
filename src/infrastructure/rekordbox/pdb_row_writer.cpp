@@ -2709,7 +2709,7 @@ std::set<uint32_t> PdbRowWriter::taggedTracks() const
     return tracks;
 }
 
-size_t PdbRowWriter::moveTagLinks(const std::vector<std::pair<uint32_t, uint32_t>> &moves)
+size_t PdbRowWriter::moveTagLinks(const std::vector<std::pair<uint32_t, std::optional<uint32_t>>> &moves)
 {
     if (m_format != Format::ExportExt) {
         return 0;
@@ -2722,7 +2722,7 @@ size_t PdbRowWriter::moveTagLinks(const std::vector<std::pair<uint32_t, uint32_t
         }
         std::set<uint32_t> has;
         for (const TagLink &link : links) {
-            if (link.present && link.trackId == to) {
+            if (to && link.present && link.trackId == *to) {
                 has.insert(link.tagId);
             }
         }
@@ -2730,10 +2730,10 @@ size_t PdbRowWriter::moveTagLinks(const std::vector<std::pair<uint32_t, uint32_t
             if (!link.present || link.trackId != from) {
                 continue;
             }
-            if (has.insert(link.tagId).second) {
-                writeU32LE(m_buffer, link.row + TagTrackTrackIdOffset, to);
+            if (to && has.insert(link.tagId).second) {
+                writeU32LE(m_buffer, link.row + TagTrackTrackIdOffset, *to);
                 m_editedPageIndices.insert(link.page);
-                link.trackId = to;
+                link.trackId = *to;
             } else {
                 deleteRowAt(link.page, link.presentFlagsOffset, link.bit);
                 link.present = false;

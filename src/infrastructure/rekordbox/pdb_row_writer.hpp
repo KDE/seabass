@@ -506,10 +506,11 @@ public:
     std::set<uint32_t> taggedTracks() const;
     // Format::ExportExt: each first track's My Tags go to the second, one
     // pair after the other, so a track may be given tags and pass them on. A
-    // tag the second has already is taken out, as rekordbox takes one out.
-    // Every row stays where it is, no page is added. Returns the number of
+    // tag the second has already is taken out, as rekordbox takes one out, and
+    // so is every tag of a track without a second: that one is deleted. Every
+    // row stays where it is, no page is added. Returns the number of
     // rows changed. Throws TagLinksUnknown, with nothing changed.
-    size_t moveTagLinks(const std::vector<std::pair<uint32_t, uint32_t>> &moves);
+    size_t moveTagLinks(const std::vector<std::pair<uint32_t, std::optional<uint32_t>>> &moves);
 
     // Takes trackId out of playlistId: clears the presence bit of every
     // playlist_entry row of that pair, with rekordbox's deletion

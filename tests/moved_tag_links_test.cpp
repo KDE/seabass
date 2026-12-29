@@ -4,11 +4,14 @@
 
 // Bug #625: a row taken out of export.pdb with another one kept in its place
 // gives that one its My Tags in exportExt.pdb too, where players that do not
-// read OneLibrary find them. On scratch copies of tests/fixtures/mytags; the
+// read OneLibrary find them. Bug #638: a deleted track's go with it. On scratch copies of tests/fixtures/mytags; the
 // audio files are made up, and none has an analysis file.
 //
 // Cases (argv[1]):
 //   bytes     a row taken out is byte for byte what rekordbox wrote for it
+//   removed   the same for a track whose tags go with it
+//   order     a track is given a tag and is then deleted, or is deleted while
+//             others pass theirs on
 //   chain     a track is given a tag and passes it on; one file, one write
 //   strict    a table of tagged tracks of another form is refused, nothing
 //             changed
@@ -27,6 +30,13 @@
 //   changed   another export of the file is put there after the group is
 //             done: left as it is, the save says so, and Undo Last Save asks
 //             before it goes over it
+//   delete    Delete from Stick, with Undo Last Save
+//   several   two tracks at once, one of them with two rows; the third's stay
+//   kept      a delete that leaves the track alone (it is in a playlist)
+//   back      a later change fails: the deleted track's tags are back
+//   mixed     Clean Up and a delete in one save, of the kept copy as well
+//   unread    a delete with a file it cannot trust, or that another program
+//             changed during the save: it stays, and the save says so
 
 #include <QCoreApplication>
 #include <QString>
@@ -40,6 +50,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -53,6 +64,7 @@
 #include "domain/library_consistency.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/moved_tag_links.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
@@ -63,6 +75,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/export_ext_tags.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
@@ -260,6 +273,38 @@ void bytesCase()
         }
     }
     check(othersSame, "every other page is as it was");
+}
+
+void removedCase()
+{
+    // What rekordbox did between these two exports, to the byte.
+    const Stick before = freshStick("removed_before", 1);
+    const Stick after = freshStick("removed_after", 2);
+    const ExportExtFile was(before.ext());
+    PdbRowWriter writer(pathToUtf8(before.ext()), PdbRowWriter::Format::ExportExt);
+    check(writer.moveTagLinks({{3, std::nullopt}}) == 1, "one row is taken out");
+    check(writer.commit(), "the file is written: " + writer.commitRefusal());
+    const ExportExtFile ours(before.ext());
+    const ExportExtFile theirs(after.ext());
+    const auto type = ExportExtFile::TagTracks;
+    check(pageOf(ours, ours.lastPage(type)) == pageOf(theirs, theirs.lastPage(type)), "the page of rows is rekordbox's");
+    check(pageOf(ours, ours.firstPage(type)) == pageOf(theirs, theirs.firstPage(type)), "the page of the index is rekordbox's");
+    check(ours.bytes.size() == was.bytes.size(), "no page is added");
+}
+
+void orderCase()
+{
+    const Stick given = freshStick("order_given");
+    PdbRowWriter first(pathToUtf8(given.ext()), PdbRowWriter::Format::ExportExt);
+    check(first.moveTagLinks({{3, 2}, {2, std::nullopt}}) == 3, "one row moves, then two go");
+    check(first.commit(), "the file is written: " + first.commitRefusal());
+    check(tagsOf(deviceRows(given)) == ByTrack{{"1", {kEight, kNine}}, {"2", {}}, {"3", {}}}, "track 1 alone has tags");
+
+    const Stick other = freshStick("order_other");
+    PdbRowWriter second(pathToUtf8(other.ext()), PdbRowWriter::Format::ExportExt);
+    check(second.moveTagLinks({{1, std::nullopt}, {3, 2}}) == 3, "two rows go, one moves");
+    check(second.commit(), "the file is written: " + second.commitRefusal());
+    check(tagsOf(deviceRows(other)) == ByTrack{{"1", {}}, {"2", {kEight, kFifteen}}, {"3", {}}}, "track 2 has both");
 }
 
 void chainCase()
@@ -545,6 +590,201 @@ void changedCase()
     check(bytesOf(stick.ext()) == before && bytesOf(pdb) == pdbBefore, "both files are as before the save");
 }
 
+// Delete from Stick, of each of `ids`.
+std::vector<std::shared_ptr<PendingChange>> deleted(const Stick &stick, const std::vector<std::string> &ids)
+{
+    auto rows = deviceRows(stick);
+    const auto plus = plusRows(stick);
+    rows.insert(rows.end(), plus.begin(), plus.end());
+    std::vector<std::shared_ptr<PendingChange>> changes;
+    for (const std::string &id : ids) {
+        DeleteTracksChange::Entry entry;
+        for (const domain::Track &row : rows) {
+            if (row.format == "rekordbox" && row.sourceId == id) {
+                entry.filePath = row.filePath;
+                entry.title = row.title;
+                entry.artist = row.artist;
+            }
+        }
+        check(!entry.filePath.empty(), "the stick lists row " + id);
+        std::set<std::string> playlists;
+        for (const domain::Track &row : rows) {
+            if (row.filePath == entry.filePath) {
+                entry.rows.push_back(row);
+                for (const auto &membership : row.playlists) {
+                    playlists.insert(membership.name);
+                }
+            }
+        }
+        changes.push_back(DeleteTracksChange::forTrack(pathToQString(stick.pioneer()), QString(), entry, playlists));
+    }
+    return changes;
+}
+
+// exportExt.pdb has nothing on a track the library does not list.
+bool nothingLeftBehind(const Stick &stick)
+{
+    std::set<std::uint32_t> listed;
+    for (const domain::Track &row : deviceRows(stick)) {
+        listed.insert(static_cast<std::uint32_t>(std::stoul(row.sourceId)));
+    }
+    const Ids tagged = PdbRowWriter(pathToUtf8(stick.ext()), PdbRowWriter::Format::ExportExt).taggedTracks();
+    const auto read = infrastructure::rekordbox::readExportExtTags(pathToUtf8(stick.pioneer()),
+                                                                   [&](std::uint32_t id) { return listed.contains(id); });
+    for (const std::string &note : read.notes()) {
+        std::cout << "exportExt.pdb: " << note << "\n";
+    }
+    return read.notes().empty() && std::includes(listed.begin(), listed.end(), tagged.begin(), tagged.end());
+}
+
+const ByTrack kAsExported = {{"1", {kEight, kNine}}, {"2", {kEight}}, {"3", {kFifteen}}};
+
+void deleteCase()
+{
+    const Stick stick = freshStick("delete");
+    const std::string before = bytesOf(stick.ext());
+    const SaveLoopResult result = save(stick, deleted(stick, {"2"}));
+    check(result.error.isEmpty() && result.appliedIds.size() == 1, "the track is deleted");
+    check(!saysTagsStayed(result), "the save has nothing to say of the tags");
+    // Track 1 has the tag of track 2 as well.
+    checkTags(stick, {{"1", {kEight, kNine}}, {"3", {kFifteen}}}, "the others have their tags");
+    check(nothingLeftBehind(stick), "exportExt.pdb has nothing left of the deleted track");
+    const SaveLoopResult undone =
+        save(stick, {std::make_shared<RestoreBackupsChange>(result.backups, result.afterFingerprints)});
+    check(undone.error.isEmpty(), "Undo Last Save goes through");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as before the save");
+    checkTags(stick, kAsExported, "every track has its tags back");
+}
+
+// A second row of export.pdb for the file of row `id`; returns its id.
+std::uint32_t secondRowOf(const Stick &stick, const std::string &id)
+{
+    std::string stored;
+    for (const domain::Track &row : deviceRows(stick)) {
+        if (row.sourceId == id) {
+            stored = "/" + pathToGenericUtf8(pathFromUtf8(row.filePath).lexically_relative(stick.root));
+        }
+    }
+    const std::size_t name = stored.find_last_of('/') + 1;
+    if (stored.size() < 2) {
+        check(false, "the stick lists row " + id);
+        return 0;
+    }
+    PdbRowWriter rows(pathToUtf8(stick.pioneer() / "rekordbox" / "export.pdb"));
+    PdbRowWriter::NewTrack track;
+    // addTrack() takes no second row of a file: made as another, then renamed.
+    track.pathOnStick = stored;
+    track.pathOnStick[name] = stored[name] == 'x' ? 'y' : 'x';
+    track.title = "Second row";
+    track.date = "2026-12-29";
+    const std::uint32_t added = rows.addTrack(track);
+    std::string refusal;
+    check(rows.setTrackFilePath(added, stored.substr(name), stored, &refusal), "the second row names the file " + refusal);
+    check(rows.commit(), "export.pdb is written");
+    return added;
+}
+
+void severalCase()
+{
+    const Stick stick = freshStick("several");
+    ExportExtFile file(stick.ext());
+    file.tagTrack(secondRowOf(stick, "3"), kNine);
+    file.save();
+    const SaveLoopResult result = save(stick, deleted(stick, {"3", "2"}));
+    check(result.error.isEmpty() && result.appliedIds.size() == 2, "both tracks are deleted");
+    check(!saysTagsStayed(result), "the save has nothing to say of the tags");
+    checkTags(stick, {{"1", {kEight, kNine}}}, "the other track has its tags");
+    check(nothingLeftBehind(stick), "exportExt.pdb has nothing left of any of the three rows");
+}
+
+void keptCase()
+{
+    const Stick stick = freshStick("kept");
+    DeleteTracksChange::Entry entry;
+    for (const auto &rows : {deviceRows(stick), plusRows(stick)}) {
+        for (const domain::Track &row : rows) {
+            if (row.sourceId == "3") {
+                entry.filePath = row.filePath;
+                entry.title = row.title;
+                entry.rows.push_back(row);
+            }
+        }
+    }
+    PdbRowWriter rows(pathToUtf8(stick.pioneer() / "rekordbox" / "export.pdb"));
+    rows.appendPlaylistEntries(rows.createPlaylist(0, "Got into this one", false), {3});
+    check(rows.commit(), "export.pdb is written");
+    const std::string before = bytesOf(stick.ext());
+    // Library Health's delete of a track in no playlist.
+    const SaveLoopResult result = save(stick,
+                                       {std::make_shared<DeleteTracksChange>(pathToQString(stick.pioneer()), QString(),
+                                                                             std::vector<DeleteTracksChange::Entry>{entry})});
+    check(result.error.isEmpty() && result.appliedIds.isEmpty(), "the track is left alone");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is not written");
+    checkTags(stick, kAsExported, "every track has its tags");
+}
+
+void backCase()
+{
+    const Stick stick = freshStick("back");
+    const std::string before = bytesOf(stick.ext());
+    auto changes = deleted(stick, {"3"});
+    changes.push_back(std::make_shared<Fails>(QStringLiteral("rekordbox"), pathToQString(stick.pioneer()),
+                                              planOf(stick, "1", {"2"}), 1));
+    const SaveLoopResult result = save(stick, changes);
+    check(!result.error.isEmpty() && result.rolledBack, "the save goes back");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as before the save");
+    checkTags(stick, kAsExported, "every track has its own tags");
+}
+
+void mixedCase()
+{
+    // One track's tag moves, another track goes.
+    const Stick stick = freshStick("mixed");
+    auto changes = deleted(stick, {"1"});
+    changes.insert(changes.begin(), cleanUp(stick, "2", {"3"}));
+    const SaveLoopResult result = save(stick, changes);
+    check(result.error.isEmpty() && result.appliedIds.size() == 2, "both changes are in");
+    check(!saysTagsStayed(result), "the save has nothing to say of the tags");
+    checkTags(stick, {{"2", {kEight, kFifteen}}}, "the kept copy has both tags");
+    check(nothingLeftBehind(stick), "exportExt.pdb has nothing left of the other two");
+
+    // The kept copy is given a tag and then deleted itself.
+    const Stick both = freshStick("mixed_both");
+    changes = deleted(both, {"2"});
+    changes.insert(changes.begin(), cleanUp(both, "2", {"3"}));
+    const SaveLoopResult gone = save(both, changes);
+    check(gone.error.isEmpty() && gone.appliedIds.size() == 2, "the kept copy is deleted too");
+    checkTags(both, {{"1", {kEight, kNine}}}, "the third track has its own tags");
+    check(nothingLeftBehind(both), "exportExt.pdb has nothing left of the two");
+}
+
+void unreadCase()
+{
+    const Stick stick = freshStick("unread");
+    ExportExtFile file(stick.ext());
+    file.put(file.tagged(1).row + 12, 7);
+    file.save();
+    const std::string before = bytesOf(stick.ext());
+    const SaveLoopResult result = save(stick, deleted(stick, {"3"}));
+    check(result.error.isEmpty() && result.appliedIds.size() == 1, "the track is deleted");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as it was");
+    check(saysTagsStayed(result) && result.notes.join(QString()).contains(QLatin1String("a deleted track")),
+          "the save says so, once");
+
+    // Both kinds, and another export of the file comes.
+    const Stick other = freshStick("unread_other");
+    const fs::path export3 =
+        pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "mytags" / "export3" / "PIONEER" / "rekordbox" / "exportExt.pdb";
+    auto changes = deleted(other, {"3"});
+    changes.push_back(std::make_shared<AnotherExportComes>(other, planOf(other, "1", {"2"}), export3));
+    const SaveLoopResult found = save(other, changes);
+    check(found.error.isEmpty() && found.appliedIds.size() == 2, "both changes are in");
+    check(bytesOf(other.ext()) == bytesOf(export3), "exportExt.pdb is byte for byte the other export's");
+    const QString notes = found.notes.join(QString());
+    check(notes.contains(QLatin1String("a deleted track")) && notes.contains(QLatin1String("the ones that were kept")),
+          "the save says it of the deleted track and of the removed copy");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -565,6 +805,9 @@ int main(int argc, char **argv)
         {"untagged", untaggedCase}, {"damaged", damagedCase},     {"undo", undoCase},
         {"cancelled", cancelledCase}, {"failed", failedCase},     {"repair", repairCase},
         {"commit", commitCase},     {"changed", changedCase},
+        {"removed", removedCase},   {"order", orderCase},         {"delete", deleteCase},
+        {"several", severalCase},   {"kept", keptCase},           {"back", backCase},
+        {"mixed", mixedCase},       {"unread", unreadCase},
     };
     const auto found = cases.find(which);
     if (found == cases.end()) {

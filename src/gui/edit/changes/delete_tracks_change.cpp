@@ -23,6 +23,7 @@
 #include "application/use_cases/tracks_to_delete.hpp"
 #include "domain/sync_planning.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/moved_tag_links.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -346,12 +347,25 @@ QStringList DeleteTracksChange::formatsTouched() const
     return formats;
 }
 
-std::vector<BackupTarget> DeleteTracksChange::filesToBackup(SaveContext &) const
+std::vector<BackupTarget> DeleteTracksChange::filesToBackup(SaveContext &ctx) const
 {
     std::vector<BackupTarget> targets;
     const std::string pioneer = m_pioneerRoot.toStdString();
     if (has("rekordbox")) {
         targets.push_back({exportPdbOf(pioneer), Label});
+        // By the ids the plan read: apply() copies it aside itself where the
+        // rows have others by then.
+        std::vector<std::string> ids;
+        for (const Entry &e : m_entries) {
+            for (const domain::Track &row : e.rows) {
+                if (row.format == "rekordbox") {
+                    ids.push_back(row.sourceId);
+                }
+            }
+        }
+        if (const auto tags = tagFileToBackup(ctx, pioneer, ids)) {
+            targets.push_back({*tags, Label});
+        }
     }
     if (has("onelibrary")) {
         targets.push_back({infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label});
@@ -788,6 +802,7 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
                 }
             }
             pdbRemoved = pdb->removeTracks(pdbIds);
+            removeTagLinksAtTheEnd(ctx, pioneer, pdbRemoved, Label);
         }
         if (!oneLibraryIds.empty()) {
             oneLibrary->removeTracksByContentIds(std::vector<std::int64_t>(oneLibraryIds.begin(), oneLibraryIds.end()));

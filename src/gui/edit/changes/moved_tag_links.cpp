@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -29,6 +30,10 @@ namespace
 using infrastructure::rekordbox::PdbRowWriter;
 using infrastructure::rekordbox::TagLinksUnknown;
 
+// Each removed row with the one that stays, none for a deleted track; in the
+// order of the save, so a row given tags can pass them on or be deleted.
+using TagLinkSteps = std::vector<std::pair<std::uint32_t, std::optional<std::uint32_t>>>;
+
 // One save's moves in one exportExt.pdb.
 struct TagLinkMoves
 {
@@ -39,7 +44,7 @@ struct TagLinkMoves
     // What it held when `tagged` was read.
     infrastructure::hashing::Sha256Digest asRead{};
     std::set<std::uint32_t> tagged;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> landed;
+    TagLinkSteps landed;
     bool backedUp = false;
 };
 
@@ -51,8 +56,23 @@ void requireReadable(PdbRowWriter &writer)
     }
 }
 
-void sayNotMoved(SaveContext &ctx, const QString &why)
+void sayNotMoved(SaveContext &ctx, const TagLinkSteps &steps, const QString &why)
 {
+    const auto deleted = std::count_if(steps.begin(), steps.end(), [](const auto &step) { return !step.second; });
+    if (deleted > 0) {
+        ctx.addSummaryNote((deleted == 1 ? QStringLiteral("The My Tags of a deleted track could not be taken out of "
+                                                          "exportExt.pdb, a file some players read them from: %1. The "
+                                                          "track is deleted all the same. The next export from rekordbox "
+                                                          "writes that file anew.")
+                                         : QStringLiteral("The My Tags of the deleted tracks could not be taken out of "
+                                                          "exportExt.pdb, a file some players read them from: %1. The "
+                                                          "tracks are deleted all the same. The next export from "
+                                                          "rekordbox writes that file anew."))
+                               .arg(why));
+    }
+    if (deleted == static_cast<std::ptrdiff_t>(steps.size())) {
+        return;
+    }
     ctx.addSummaryNote(QStringLiteral("The My Tags of the removed entries could not be given to the ones that were kept "
                                       "in exportExt.pdb, a file some players read them from: %1. Everything else was "
                                       "saved. Those players find the tags again after the next export from rekordbox.")
@@ -68,7 +88,7 @@ void moveLanded(SaveContext &ctx, TagLinkMoves &moves)
     const QString asItWas = QStringLiteral("it is damaged or in a form Seabass does not know, so it was left as it was");
     if (!moves.unusable.empty()) {
         ctx.log().record("my tags: exportExt.pdb left as it was: " + moves.unusable);
-        sayNotMoved(ctx, asItWas);
+        sayNotMoved(ctx, moves.landed, asItWas);
         return;
     }
     if (!moves.backedUp) {
@@ -77,7 +97,7 @@ void moveLanded(SaveContext &ctx, TagLinkMoves &moves)
     const auto leaveToOthers = [&ctx, &moves] {
         ctx.noteFoundAnothers(moves.file);
         ctx.log().record("my tags: exportExt.pdb left as it is: another program changed it during the save");
-        sayNotMoved(ctx, QStringLiteral("another program changed it during the save, so it was left as it is"));
+        sayNotMoved(ctx, moves.landed, QStringLiteral("another program changed it during the save, so it was left as it is"));
     };
     if (ctx.changedByOthers(moves.file)) {
         leaveToOthers();
@@ -99,13 +119,13 @@ void moveLanded(SaveContext &ctx, TagLinkMoves &moves)
             throw std::runtime_error(writer.commitRefusal());
         }
         ctx.log().record("my tags: exportExt.pdb: " + std::to_string(changed)
-                         + " tag(s) of removed rows moved to the rows that stay, or taken out where those have them");
+                         + " tag(s) of removed rows moved to the rows that stay, or taken out where those have them or none stays");
     } catch (const TagLinksUnknown &e) {
         ctx.log().record(std::string("my tags: exportExt.pdb left as it was: ") + e.what());
-        sayNotMoved(ctx, asItWas);
+        sayNotMoved(ctx, moves.landed, asItWas);
     } catch (const std::exception &e) {
         ctx.log().record(std::string("my tags: exportExt.pdb not written: ") + e.what());
-        sayNotMoved(ctx, QStringLiteral("it could not be written to the stick, and is as it was"));
+        sayNotMoved(ctx, moves.landed, QStringLiteral("it could not be written to the stick, and is as it was"));
     }
 }
 
@@ -154,6 +174,24 @@ bool isTagged(const TagLinkMoves &moves, const std::string &id)
     return row && moves.tagged.contains(*row);
 }
 
+// The steps of the change running now: in the file at the end of the save, if
+// the change is done by then.
+void takeAtTheEnd(SaveContext &ctx, TagLinkMoves &moves, TagLinkSteps steps, const std::string &label)
+{
+    if (steps.empty()) {
+        return;
+    }
+    if (std::any_of(steps.begin(), steps.end(), [&](const auto &step) { return moves.tagged.contains(step.first); })) {
+        ctx.backupOnce(moves.file, label);
+        moves.backedUp = true;
+    }
+    ctx.onThisChangeEnd([&moves, steps = std::move(steps)](bool done) {
+        if (done) {
+            moves.landed.insert(moves.landed.end(), steps.begin(), steps.end());
+        }
+    });
+}
+
 }  // namespace
 
 std::optional<std::string> tagFileToBackup(SaveContext &ctx, const std::string &pioneerRoot,
@@ -174,27 +212,29 @@ void moveTagLinksAtTheEnd(SaveContext &ctx, const std::string &pioneerRoot,
     if (!moves.there) {
         return;
     }
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+    TagLinkSteps steps;
     for (const auto &[removed, kept] : removedToKept) {
         const auto from = rowId(removed);
         const auto to = rowId(kept);
-        if (!from || !to || *from == *to) {
-            continue;
-        }
-        pairs.emplace_back(*from, *to);
-        if (isTagged(moves, removed)) {
-            ctx.backupOnce(moves.file, label);
-            moves.backedUp = true;
+        if (from && to && *from != *to) {
+            steps.emplace_back(*from, *to);
         }
     }
-    if (pairs.empty()) {
+    takeAtTheEnd(ctx, moves, std::move(steps), label);
+}
+
+void removeTagLinksAtTheEnd(SaveContext &ctx, const std::string &pioneerRoot, const std::set<std::uint32_t> &removedIds,
+                            const std::string &label)
+{
+    TagLinkMoves &moves = movesFor(ctx, pioneerRoot);
+    if (!moves.there) {
         return;
     }
-    ctx.onThisChangeEnd([&moves, pairs](bool done) {
-        if (done) {
-            moves.landed.insert(moves.landed.end(), pairs.begin(), pairs.end());
-        }
-    });
+    TagLinkSteps steps;
+    for (const std::uint32_t id : removedIds) {
+        steps.emplace_back(id, std::nullopt);
+    }
+    takeAtTheEnd(ctx, moves, std::move(steps), label);
 }
 
 }  // namespace seabass::gui
