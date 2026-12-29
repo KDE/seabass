@@ -10,7 +10,6 @@
 #include <iostream>
 #include <memory>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -20,6 +19,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/question_pace.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 
 namespace seabass::infrastructure
@@ -103,7 +103,22 @@ public:
         }
         return since;
     }
-    // Asked right before a step: whether it may be taken.
+    // ask() in a wait, who has each file open asked at `pace` (#541): an
+    // answer that another program has one may be of up to
+    // QuestionPace::Every ago; one that nobody has it is of this question.
+    Since askAtPace(QuestionPace &pace)
+    {
+        m_pace = &pace;
+        try {
+            ask();
+        } catch (...) {
+            m_pace = nullptr;
+            throw;
+        }
+        m_pace = nullptr;
+        return since;
+    }
+    // Asked right before a step: whether it may be taken. Always afresh.
     bool mayGoOn() { return ask() == Since::Same; }
     // As last asked, nothing may be put over it any more. Held is no such
     // answer: the step is tried again.
@@ -224,7 +239,7 @@ private:
         if (!now.looked) {
             return Since::Same;  // neither look says anything
         }
-        return now.sameAsFarAsRead(before.stamp) ? before.contentSince(whereIs(i), now) : Since::Changed;
+        return now.sameAsFarAsRead(before.stamp) ? before.contentSince(whereIs(i), now, m_pace) : Since::Changed;
     }
     Since compare()
     {
@@ -235,7 +250,8 @@ private:
             // Also one written already and not yet let go of.
             if (i == 0) {
                 // Was held only with no sharing: one that shares it may still be using its log (#520).
-                const bool noSharing = (now.present && !now.headRead && fileIsHeldOpen(pathToUtf8(m_database)))
+                const bool noSharing = (now.present && !now.headRead
+                                        && (m_pace ? m_pace->held(pathToUtf8(m_database)) : fileIsHeldOpen(pathToUtf8(m_database))))
                                        || (one == Since::Held && m_before.front().heldUnreadNow());
                 m_databaseHeldNow = one == Since::Held || noSharing;
                 m_databaseWasHeld = m_databaseWasHeld || noSharing;
@@ -262,6 +278,7 @@ private:
     bool m_databaseWasHeld = false;  // at the first look, or when asked
     std::vector<bool> m_heldFirst;   // at the first look; a log also when it is known to be theirs
     std::vector<ContentStamp> m_before;  // last: look() reads the rest
+    QuestionPace *m_pace = nullptr;      // within askAtPace() alone
 };
 
 using Since = SinceLooked::Since;
@@ -493,9 +510,17 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             }
             return true;
         };
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        // Who has each file open is asked at the pace of this wait (#541).
+        // A pass that went by an earlier answer and found nothing held asks
+        // all of it again before it acts: whatever it does, it does on
+        // answers of that moment. (A file found held gives Held.)
+        QuestionPace pace;
+        const auto until = paceNow() + std::chrono::seconds(2);
         while (true) {
-            since.ask();
+            const int fromMemory = pace.answersFromMemory();
+            if (since.askAtPace(pace) != Since::Held && pace.answersFromMemory() != fromMemory) {
+                since.ask();
+            }
             if (pulled()) {
                 return PutBackPrepared::Failed;
             }
@@ -525,10 +550,10 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                     break;
                 }
             }
-            if (std::chrono::steady_clock::now() >= until) {
+            if (paceNow() >= until) {
                 break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            paceSleep(std::chrono::milliseconds(25));
         }
     }
     if (pulled()) {

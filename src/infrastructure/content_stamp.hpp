@@ -16,6 +16,7 @@
 #include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/question_pace.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 
 namespace seabass::infrastructure
@@ -117,14 +118,21 @@ public:
     // Whether the content of `file` is still this, where `now`, its stamp
     // taken just now, is the same as far as it goes. Reads nothing once the
     // time tells.
-    Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now)
+    // `pace`: a waiting loop's (#541). Who has the file open is asked at its
+    // pace then: an answer that another program has it may be one of up to
+    // QuestionPace::Every ago, and gives Held or what the content says, as a
+    // fresh one would; one that nobody has it is always of this question.
+    // Without one, every call asks.
+    Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now, QuestionPace *pace = nullptr)
     {
         m_unreadNow = false;
         if (!now.present) {
             return Since::Same;
         }
         const bool asked = asksWhoHasOpen(pathToUtf8(file));
-        const FileHolders holders = asked ? whoHasOpen(pathToUtf8(file)) : FileHolders{FileHolders::Answer::Nobody, {}};
+        const FileHolders holders = !asked ? FileHolders{FileHolders::Answer::Nobody, {}}
+                                    : pace ? pace->holders(pathToUtf8(file))
+                                           : whoHasOpen(pathToUtf8(file));
         const FileHolders::Answer who = holders.answer;
         const bool timeCounts = timeCountsBy(holders);
         if (!m_hidden && timeCounts) {
@@ -141,7 +149,7 @@ public:
         // Asked before the read: a write while it runs then has a later time.
         bool stillHidden = timeMayHideAWrite(now.modified);
         auto whole = undoWholeHashOfFile(file);
-        if (!whole && fileIsHeldOpen(pathToUtf8(file))) {
+        if (!whole && (pace ? pace->held(pathToUtf8(file)) : fileIsHeldOpen(pathToUtf8(file)))) {
             // With no sharing only where the open itself was refused for it:
             // a read that failed otherwise says nothing of the sharing.
             m_unreadNow = readRefusedForSharing(pathToUtf8(file));

@@ -15,12 +15,18 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include <sqlite3.h>
+
+#include "infrastructure/content_stamp.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/question_pace.hpp"
+#include "infrastructure/settle_for_put_back.hpp"
 #include "infrastructure/time_tells.hpp"
 #include "scratch_path.hpp"
 
@@ -214,6 +220,191 @@ void timeTellsAsksOnce(const fs::path &root)
                                  + std::to_string(holder.asked) + ")");
 }
 
+
+// whoHasOpen() for the files of one library, each answered and counted on its
+// own: `heldUntil` says till when another program has it (no value: nobody
+// ever has).
+struct Library
+{
+    struct File
+    {
+        std::string path;
+        std::optional<PaceClock::time_point> heldUntil;
+        int asked = 0;
+        PaceClock::time_point lastAsked{};
+    };
+    std::vector<File> files;
+
+    explicit Library(std::vector<File> answered)
+        : files(std::move(answered))
+    {
+        whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<FileHolders> {
+            for (File &file : files) {
+                if (file.path == path) {
+                    ++file.asked;
+                    file.lastAsked = paceNow();
+                    return file.heldUntil && paceNow() < *file.heldUntil
+                               ? FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}}
+                               : FileHolders{FileHolders::Answer::Nobody, {}};
+                }
+            }
+            return std::nullopt;
+        };
+    }
+    ~Library() { whoHasOpenForTesting() = nullptr; }
+    Library(const Library &) = delete;
+    Library &operator=(const Library &) = delete;
+    File &operator[](std::size_t i) { return files[i]; }
+};
+
+// Loop 3's questions, in ContentStamp::contentSince(). Condition 1: an
+// answer that nobody has a file is always of that question, and each file
+// has its own: the database held, its log beside it free.
+void contentSinceAtPace(const fs::path &root)
+{
+    const fs::path db = root / "stamp" / "m.db";
+    const fs::path wal = root / "stamp" / "m.db-wal";
+    write(db, "a library");
+    write(wal, "its log");
+    for (const fs::path &file : {db, wal}) {
+        fs::last_write_time(file, fs::file_time_type::clock::now() - 1h);
+    }
+    FakeClock clock;
+    // Held for the first 100 ms, by the database alone.
+    Library library({{pathToUtf8(db), clock.now + 100ms}, {pathToUtf8(wal), std::nullopt}});
+    // Stamped while nobody has either.
+    clock.now += 1h;
+    ContentStamp dbStamp = ContentStamp::of(db);
+    ContentStamp walStamp = ContentStamp::of(wal);
+    clock.now -= 1h;
+    library[0].asked = 0;
+    library[1].asked = 0;
+    const auto now = [](const fs::path &file) { return StickDatabaseStamp::fileStamp(file, 100); };
+    QuestionPace pace;
+    using Since = ContentStamp::Since;
+    check(dbStamp.contentSince(db, now(db), &pace) == Since::Held && library[0].asked == 1,
+          "loop 3, condition 1: the database held, asked once");
+    check(walStamp.contentSince(wal, now(wal), &pace) == Since::Same && library[1].asked == 1,
+          "loop 3, condition 1: its log asked about for itself, not taken from the database's answer");
+    for (int pass = 0; pass < 3; ++pass) {
+        clock.now += 25ms;
+        dbStamp.contentSince(db, now(db), &pace);
+        walStamp.contentSince(wal, now(wal), &pace);
+    }
+    check(library[0].asked == 1, "loop 3: the held database is not asked about again within 200 ms ("
+                                     + std::to_string(library[0].asked) + ")");
+    check(library[1].asked == 4, "loop 3, condition 1: the free log is asked about every time, never from memory ("
+                                     + std::to_string(library[1].asked) + " of 4)");
+    // Let go of at 100 ms; at 125 the old answer still says held, and gives
+    // Held, never Same.
+    clock.now += 50ms;
+    check(dbStamp.contentSince(db, now(db), &pace) == Since::Held && library[0].asked == 1,
+          "loop 3: let go of within the 200 ms, the old answer gives Held, nothing that would let a step go on");
+    pace.askAfresh(pathToUtf8(db));
+    check(dbStamp.contentSince(db, now(db), &pace) == Since::Same && library[0].asked == 2,
+          "loop 3: asked afresh, free by an answer of that moment");
+    clock.now += 10ms;
+    dbStamp.contentSince(db, now(db), &pace);
+    check(library[0].asked == 3, "loop 3, condition 1: once found free it is asked about every time");
+}
+
+// Condition 2: without a pace contentSince asks every time, as before #541,
+// and says the same.
+void contentSinceWithoutPace(const fs::path &root)
+{
+    const fs::path db = root / "unpaced" / "m.db";
+    write(db, "a library");
+    fs::last_write_time(db, fs::file_time_type::clock::now() - 1h);
+    FakeClock clock;
+    Library library({{pathToUtf8(db), clock.now + 100ms}});
+    clock.now += 1h;
+    ContentStamp stamp = ContentStamp::of(db);
+    clock.now -= 1h;
+    library[0].asked = 0;
+    using Since = ContentStamp::Since;
+    std::vector<Since> said;
+    for (int pass = 0; pass < 6; ++pass) {
+        said.push_back(stamp.contentSince(db, StickDatabaseStamp::fileStamp(db, 100)));
+        clock.now += 25ms;
+    }
+    check(library[0].asked == 6, "loop 3, condition 2: without a pace every call asks (" + std::to_string(library[0].asked) + " of 6)");
+    check(said == std::vector<Since>{Since::Held, Since::Held, Since::Held, Since::Held, Since::Same, Since::Same},
+          "loop 3, condition 2: without a pace, held while it is and the same once let go of, at once");
+}
+
+// A database with what it last wrote still in its -wal, as Engine DJ leaves
+// one while it has it open.
+void libraryWithALog(const fs::path &db)
+{
+    fs::create_directories(db.parent_path());
+    const fs::path work = fs::path(db).concat(".work");
+    sqlite3 *handle = nullptr;
+    sqlite3_open(pathToUtf8(work).c_str(), &handle);
+    sqlite3_exec(handle,
+                 "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE t (x TEXT);"
+                 "INSERT INTO t VALUES ('one'), ('two'), ('three');",
+                 nullptr, nullptr, nullptr);
+    for (const std::string &part : {std::string(), std::string("-wal")}) {
+        fs::copy_file(fs::path(work).concat(part), fs::path(db).concat(part), fs::copy_options::overwrite_existing);
+    }
+    sqlite3_close(handle);
+    std::error_code ec;
+    for (const std::string &part : {std::string(), std::string("-wal"), std::string("-shm")}) {
+        fs::remove(fs::path(work).concat(part), ec);
+    }
+}
+
+// Loop 3, the put-back's wait: another program has the database for 1 s,
+// its log free. Condition 3: the pass that goes on to let SQLite at the
+// database asks everything in that pass, at that moment; and the replace's
+// own question after it asks again.
+void putBackWaitAtPace(const fs::path &root)
+{
+    const fs::path db = root / "put-back" / "m.db";
+    libraryWithALog(db);
+    const fs::path wal = fs::path(db).concat("-wal");
+    check(sidecarHasContent(wal), "loop 3: the library has a log to settle");
+    FakeClock clock;
+    const PaceClock::time_point began = clock.now;
+    Library library({{pathToUtf8(db), began + 1000ms}, {pathToUtf8(wal), std::nullopt}});
+    struct AtOpen
+    {
+        bool reached = false;
+        PaceClock::time_point at{};
+        int dbAsked = 0;
+        int walAsked = 0;
+        PaceClock::time_point dbLast{};
+        PaceClock::time_point walLast{};
+    } atOpen;
+    setSettleForPutBackHooksForTesting({}, {}, false, [&](const std::string &) {
+        atOpen = {true, clock.now, library[0].asked, library[1].asked, library[0].lastAsked, library[1].lastAsked};
+    });
+    DatabasePutBack putBack;
+    putBack.target = db;
+    putBack.stickGone = [] { return false; };
+    putBack.writeTo = [](const std::string &path) {
+        write(pathFromUtf8(path), "the older one");
+        return true;
+    };
+    std::string failure;
+    std::function<MayReplace()> stillSame;
+    const PutBackPrepared prepared = settleForPutBack(putBack, failure, stillSame);
+    setSettleForPutBackHooksForTesting({}, {}, false);
+    check(prepared == PutBackPrepared::Ready, "loop 3: settled in place once let go of: " + failure);
+    check(atOpen.reached && atOpen.at - began == 1000ms, "loop 3: SQLite let at it once let go of, at 1 s");
+    check(atOpen.reached && atOpen.dbLast == atOpen.at && atOpen.walLast == atOpen.at,
+          "loop 3, condition 3: the pass that goes on asked about the database and its log at that moment");
+    // The first look (1), the wait's at once and every 200 ms to 1 s (6).
+    check(atOpen.dbAsked >= 6 && atOpen.dbAsked <= 8,
+          "loop 3: the held database asked about " + std::to_string(atOpen.dbAsked) + " times in 1 s, at once and every 200 ms");
+    check(atOpen.walAsked >= 41, "loop 3, condition 1: its free log asked about in every pass ("
+                                     + std::to_string(atOpen.walAsked) + ")");
+    const int before = library[0].asked;
+    const MayReplace may = stillSame ? stillSame() : MayReplace::NotNow;
+    check(may == MayReplace::Yes && library[0].asked > before,
+          "loop 3, condition 3: the replace's own question asks afresh, and may go on");
+}
+
 #if !defined(_WIN32)
 // Off Windows nobody is ever found holding a file (whoHasOpen() answers
 // Nobody), so nothing is taken from an earlier answer: every pass asks, and
@@ -253,6 +444,9 @@ int main()
     thePace();
     openSharedWithNobodyPaced(root);
     timeTellsAsksOnce(root);
+    contentSinceAtPace(root);
+    contentSinceWithoutPace(root);
+    putBackWaitAtPace(root);
 #if !defined(_WIN32)
     outsideWindowsUnchanged(root);
 #endif

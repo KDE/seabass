@@ -8,9 +8,11 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <thread>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 
 namespace seabass::infrastructure
 {
@@ -68,8 +70,10 @@ public:
     bool held(const std::string &path, const std::function<bool()> &ask)
     {
         const PaceClock::time_point now = paceNow();
-        if (const auto it = m_heldAt.find(path); it != m_heldAt.end() && now - it->second < Every) {
-            m_lastFromMemory = true;
+        const auto told = m_told.find(path);
+        if (const auto it = m_heldAt.find(path); (it != m_heldAt.end() && now - it->second < Every)
+                                                  || (told != m_told.end() && now - told->second.first < Every)) {
+            fromMemory();
             return true;
         }
         m_lastFromMemory = false;
@@ -77,7 +81,7 @@ public:
         if (held) {
             m_heldAt[path] = now;
         } else {
-            m_heldAt.erase(path);
+            forget(path);
         }
         return held;
     }
@@ -89,16 +93,54 @@ public:
         return held(path, [&path] { return fileIsHeldOpen(path); });
     }
 
-    // The next held() of `path` asks: right before something is written or
-    // given up on.
-    void askAfresh(const std::string &path) { m_heldAt.erase(path); }
+    // whoHasOpen(path) at this pace, for a caller that goes by the whole
+    // answer (ContentStamp::contentSince()): one that another program has it
+    // is kept for Every, any other is asked for every time. Each path has
+    // its own, so a database's answer is never taken for its log's.
+    FileHolders holders(const std::string &path)
+    {
+        const PaceClock::time_point now = paceNow();
+        if (const auto it = m_told.find(path); it != m_told.end() && now - it->second.first < Every) {
+            fromMemory();
+            return it->second.second;
+        }
+        m_lastFromMemory = false;
+        FileHolders told = whoHasOpen(path);
+        if (told.answer == FileHolders::Answer::Others) {
+            m_told[path] = {now, told};
+        } else {
+            forget(path);
+        }
+        return told;
+    }
 
-    // Whether the last held() answered from an earlier question.
+    // The next question about `path` asks: right before something is
+    // written or given up on.
+    void askAfresh(const std::string &path) { forget(path); }
+
+    // Whether the last question answered from an earlier one.
     bool lastFromMemory() const { return m_lastFromMemory; }
+    // How many answers came from earlier questions, in all: a loop that sees
+    // this move in a pass knows that pass went by one.
+    int answersFromMemory() const { return m_fromMemory; }
 
 private:
+    void fromMemory()
+    {
+        m_lastFromMemory = true;
+        ++m_fromMemory;
+    }
+    // Found free: no earlier held answer of it stands any more.
+    void forget(const std::string &path)
+    {
+        m_heldAt.erase(path);
+        m_told.erase(path);
+    }
+
     std::map<std::string, PaceClock::time_point> m_heldAt;  // when each was last found held
+    std::map<std::string, std::pair<PaceClock::time_point, FileHolders>> m_told;  // whoHasOpen()'s, where Others
     bool m_lastFromMemory = false;
+    int m_fromMemory = 0;
 };
 
 }  // namespace seabass::infrastructure
