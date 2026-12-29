@@ -78,12 +78,15 @@ bool exists(const std::string &stickRoot, const std::string &stickPath)
 
 // The cues of the set `dat` names, its .DAT's and .EXT's lists together as
 // a player reads them; nothing where that cannot be told.
-std::optional<std::vector<domain::CuePoint>> cuesOfSet(const std::string &stickRoot, const std::string &dat)
+// With `datCues`, also the .DAT's own lists alone, which older players read
+// (#551 review, S14): unset where they cannot be read.
+std::optional<std::vector<domain::CuePoint>> cuesOfSet(const std::string &stickRoot, const std::string &dat,
+                                                       std::optional<std::vector<domain::CuePoint>> *datCues = nullptr)
 {
     try {
         infrastructure::rekordbox::FilesystemAnlzSource source(seabass::pathToUtf8(seabass::pathFromUtf8(stickRoot) / "PIONEER"));
         bool damaged = false;
-        auto cues = infrastructure::rekordbox::readAnalysisFileCues(source, dat, nullptr, &damaged);
+        auto cues = infrastructure::rekordbox::readAnalysisFileCues(source, dat, nullptr, &damaged, datCues);
         if (damaged) {
             return std::nullopt;
         }
@@ -511,7 +514,8 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
         }
     }
     const bool hasCueList = ours.contains("EXT");
-    place.ourCues = cuesOfSet(stickRoot, oldDat);
+    std::optional<std::vector<domain::CuePoint>> ourDatCues;
+    place.ourCues = cuesOfSet(stickRoot, oldDat, &ourDatCues);
     const std::string ownCues = !place.ourCues ? (hasCueList ? std::string(", and its own cannot be read")
                                                              : std::string(", and it has no .EXT with cue points of its own"))
                                                : std::string(" where its own are");
@@ -583,7 +587,8 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
         // written in (#551 review, M3): a grid the DJ corrected, waveforms,
         // phrases or a file only one has make it another one.
         place.targetDat = name;
-        place.theirCues = cuesOfSet(stickRoot, name);
+        std::optional<std::vector<domain::CuePoint>> theirDatCues;
+        place.theirCues = cuesOfSet(stickRoot, name, &theirDatCues);
         std::map<std::string, std::string> theirs;
         bool theirsRead = true;
         for (const char *extension : Extensions) {
@@ -604,6 +609,16 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
         } else if (!sameCuesAndNames(*place.ourCues, *place.theirCues)) {
             const std::string cues = cueDifference(*place.ourCues, *place.theirCues);
             differ.push_back(cues.empty() ? std::string("the cue points") : "the cue points (" + cues + ")");
+        }
+        // The .DAT's own list, which older players read, by the same
+        // measure (#551 review, S14).
+        if (ourDatCues.has_value() != theirDatCues.has_value()) {
+            differ.push_back(std::string("the .DAT's own cue points, which older players read, can be read in ")
+                             + (ourDatCues ? "the one the library names" : "the other") + " only");
+        } else if (ourDatCues && !sameCuesAndNames(*ourDatCues, *theirDatCues)) {
+            const std::string cues = cueDifference(*ourDatCues, *theirDatCues);
+            differ.push_back(std::string("the .DAT's own cue points, which older players read")
+                             + (cues.empty() ? std::string() : " (" + cues + ")"));
         }
         if (differ.empty()) {
             place.kind = AnalysisFolderPlace::Kind::SameCopy;
@@ -703,7 +718,7 @@ std::function<bool(const std::string &)> libraryFilesListed(const std::string &p
 
 bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
                           const std::string &trackPath, const std::string &oldDat, const AnalysisFolderPlace &place,
-                          AnalysisMoveChoice choice)
+                          AnalysisMoveChoice choice, AnalysisSetDigests *copied)
 {
     using Kind = AnalysisFolderPlace::Kind;
     const bool moves = place.kind == Kind::Free || place.kind == Kind::PlayerFile || place.kind == Kind::SameCopy
@@ -713,6 +728,7 @@ bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std:
     }
     // Every file of the set, renamed for the path, before anything is written.
     std::map<std::string, std::string> renamed;
+    AnalysisSetDigests read;
     for (const char *extension : Extensions) {
         const std::string from = sibling(oldDat, extension);
         const std::optional<std::string> bytes = infrastructure::readWholeFile(onStick(stickRoot, from));
@@ -722,6 +738,7 @@ bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std:
             }
             continue;
         }
+        read[extension] = infrastructure::hashing::Sha512::of(*bytes);
         const std::optional<std::string> named = withAnlzPlace(*bytes, trackPath);
         if (!named) {
             throw std::runtime_error(from + " could not be given the track's path " + trackPath);
@@ -769,6 +786,9 @@ bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std:
             throw std::runtime_error("the cue points of the player's file could not be written into " + place.targetDat);
         }
     }
+    if (copied) {
+        *copied = std::move(read);
+    }
     return true;
 }
 
@@ -787,8 +807,8 @@ struct OldAnalysisSets
         QString changeId;
         // Each file's bytes as they were copied, by extension: a file whose
         // bytes are others after the commit was written after the copy,
-        // and stays (#551 review, M1).
-        std::map<std::string, infrastructure::hashing::Sha512Digest> copied;
+        // and stays (#551 review, M1, m12).
+        AnalysisSetDigests copied;
     };
     std::shared_ptr<std::vector<Set>> sets = std::make_shared<std::vector<Set>>();
 };
@@ -823,6 +843,22 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
         ctx.addSummaryNote(QStringLiteral("A write of this save did not reach the stick, so the old analysis files "
                                           "of the songs moved stay where they were."));
         return;
+    }
+    // Another program wrote a library during the save (#514, #551 review
+    // M6): read now, it shows through Seabass's own log, which is set aside
+    // only after this. Its own rows may name the old files.
+    for (const auto *set : landed) {
+        const fs::path pioneer = seabass::pathFromUtf8(set->stickRoot) / "PIONEER";
+        if (ctx.changedByOthers(seabass::pathToUtf8(pioneer / "rekordbox" / "export.pdb"))
+            || ctx.changedByOthers(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(pioneer)))) {
+            for (const auto *each : landed) {
+                ctx.log().record(each->label + ": " + each->dat + " stays: another program changed a library of the stick during the save");
+            }
+            ctx.addSummaryNote(QStringLiteral("Another program changed the stick's library during this save, so the old "
+                                              "analysis files of the songs moved stay where they were: its entries may "
+                                              "still name them."));
+            return;
+        }
     }
     // What the libraries name now, as the commit left them: a file one
     // still names stays. Either that cannot be read: every file stays.
@@ -932,16 +968,12 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
 }  // namespace
 
 void queueOldAnalysisRemoval(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
-                             const std::string &oldDat, const QString &changeId)
+                             const std::string &oldDat, const QString &changeId, AnalysisSetDigests copied)
 {
-    std::map<std::string, infrastructure::hashing::Sha512Digest> copied;
     for (const char *extension : Extensions) {
         const std::string file = sibling(oldDat, extension);
         if (exists(stickRoot, file)) {
             ctx.backupOnce(seabass::pathToUtf8(onStick(stickRoot, file)), label);
-            if (const auto bytes = infrastructure::readWholeFile(onStick(stickRoot, file))) {
-                copied[extension] = infrastructure::hashing::Sha512::of(*bytes);
-            }
         }
     }
     auto &queued = ctx.sharedForWholeSave<OldAnalysisSets>("analysis-folder-move:old-sets", [&ctx]() {

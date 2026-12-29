@@ -1741,24 +1741,31 @@ int main(int argc, char **argv)
     //     save (#551 review, M5, S10): relinked first, the repair has
     //     nothing left to move and says so, not that the analysis stays;
     //     repaired first, the relink carries the analysis on from where the
-    //     repair put it. Either way it ends in the new path's folder.
+    //     repair put it. Either way it ends in the new path's folder. Also
+    //     for a song only exportLibrary.db lists (#551 review, M7).
     if (runs(21)) {
-        for (const bool relinkFirst : {true, false}) {
-            const std::string label = relinkFirst ? "relinked first" : "repaired first";
+        for (const int variant : {0, 1, 2, 3}) {
+            const bool relinkFirst = variant % 2 == 0;
+            const bool onlyOneLibrary = variant >= 2;
+            const std::string label = std::string(relinkFirst ? "relinked first" : "repaired first")
+                + (onlyOneLibrary ? ", only in exportLibrary.db" : "");
             fs::path file;
-            auto f = std::make_unique<FixtureStick>(fixture, std::string("seabass_moved_file_21") + (relinkFirst ? "r" : "m"));
+            auto f = std::make_unique<FixtureStick>(fixture, "seabass_moved_file_21" + std::to_string(variant));
             domain::MovedFileFinding finding = f->relinkableRekordboxFinding(file);
+            if (onlyOneLibrary) {
+                std::erase_if(finding.rows, [](const auto &r) { return r.format != "onelibrary"; });
+            }
             write(file, "audio bytes");
             finding.candidates.push_back({fileAt(file), domain::MovedFileCandidate::Confidence::High, "the same"});
             const std::string root = pathToUtf8(f->stick);
             gui::AnalysisFolderFix fix;
             fix.trackPath = "/" + application::stickRelativePathOf(finding.expectedPath, root);
             for (const auto &r : finding.rows) {
-                if (r.format == "rekordbox") {
+                if (r.format == (onlyOneLibrary ? "onelibrary" : "rekordbox")) {
                     fix.oldDat = r.analysisFile;
                 }
             }
-            fix.rekordbox = true;
+            fix.rekordbox = !onlyOneLibrary;
             fix.oneLibrary = true;
             fix.name = QStringLiteral("the song");
             if (fix.oldDat.empty() || gui::analysisInItsFolder(fix.oldDat, fix.trackPath)) {
@@ -1780,6 +1787,9 @@ int main(int argc, char **argv)
             }
             const std::string newPath = "/" + application::stickRelativePathOf(pathToUtf8(file), root);
             for (const char *format : {"rekordbox", "onelibrary"}) {
+                if (onlyOneLibrary && std::string(format) == "rekordbox") {
+                    continue;
+                }
                 std::string named;
                 for (const auto &r : f->readAll()) {
                     if (r.format == format && key(r.filePath) == key(pathToUtf8(file))) {

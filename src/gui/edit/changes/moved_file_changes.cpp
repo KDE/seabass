@@ -856,6 +856,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
     // and the relink goes on without it.
     std::string oldDat;
     std::string newDat;
+    AnalysisSetDigests copied;  // of the bytes written as newDat's set
     std::vector<uint32_t> pdbPointedAtAnalysis;
     std::vector<std::int64_t> oneLibraryPointedAtAnalysis;
     try {
@@ -880,17 +881,35 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
             }
         }
         // Where the song's rows point now: an earlier change of this save
-        // may have moved its analysis already (#551 review, S10).
+        // may have moved its analysis already (#551 review, S10), in either
+        // library (M7). Elsewhere only when none of them names the set
+        // still (S13): a second row may name another one.
         std::string carry = (has("rekordbox") || has("onelibrary")) ? analysisToCarry(path) : std::string();
-        if (!carry.empty() && !ownRows.empty()) {
-            if (const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot)) {
-                for (const uint32_t id : ownRows) {
-                    const auto now = index->pathFor(id);
-                    if (now && !now->empty() && application::normalizedPathKey(*now) != application::normalizedPathKey(carry)) {
-                        carry = analysisInItsFolder(*now, path) ? std::string() : *now;
-                        break;
+        if (!carry.empty()) {
+            std::vector<std::string> namedNow;
+            if (!ownRows.empty()) {
+                if (const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot)) {
+                    for (const uint32_t id : ownRows) {
+                        if (const auto now = index->pathFor(id); now && !now->empty()) {
+                            namedNow.push_back(*now);
+                        }
                     }
                 }
+            }
+            if (const auto rows = spellings.find("onelibrary"); rows != spellings.end()) {
+                for (const auto &[spelling, listed] : rows->second) {
+                    for (const std::string &now : sharedOneLibraryWriter(ctx, pioneer).analysisFilesOfTrack(spelling)) {
+                        if (!now.empty()) {
+                            namedNow.push_back(now);
+                        }
+                    }
+                }
+            }
+            const auto stillNamed = std::find_if(namedNow.begin(), namedNow.end(), [&](const std::string &now) {
+                return application::normalizedPathKey(now) == application::normalizedPathKey(carry);
+            });
+            if (stillNamed == namedNow.end() && !namedNow.empty()) {
+                carry = analysisInItsFolder(namedNow.front(), path) ? std::string() : namedNow.front();
             }
         }
         if (const std::string dat = carry; !dat.empty()) {
@@ -938,7 +957,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                 stays = "no entry of the song names it any more";
             } else if (!place.targetDat.empty() && !fits(place.targetDat)) {
                 stays = doesNotFit;
-            } else if (writeAnalysisAtPlace(ctx, label, root, path, dat, place, AnalysisMoveChoice::LeaveConflict)) {
+            } else if (writeAnalysisAtPlace(ctx, label, root, path, dat, place, AnalysisMoveChoice::LeaveConflict, &copied)) {
                 oldDat = dat;
                 newDat = place.targetDat;
             } else {
@@ -1058,7 +1077,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
         // Changes after this one in the save find the analysis where the
         // rows name it now (#551 review, M1).
         analysisPathsRepointed(ctx, m_pioneerRoot, pdbPointedAtAnalysis, oneLibraryPointedAtAnalysis, newDat);
-        queueOldAnalysisRemoval(ctx, label, root, oldDat, id());
+        queueOldAnalysisRemoval(ctx, label, root, oldDat, id(), copied);
         carried.push_back("its analysis moved to " + newDat.substr(0, newDat.find_last_of('/')));  // path-ok: a stick path
     }
     // What Seabass keeps of the track by its path goes with it, as far as

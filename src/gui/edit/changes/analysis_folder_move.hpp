@@ -6,12 +6,14 @@
 
 #include "gui/edit/pending_change.hpp"
 #include "domain/track.hpp"
+#include "infrastructure/hashing/sha512.hpp"
 
 #include <QString>
 
 #include <cstdint>
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -159,18 +161,22 @@ enum class AnalysisMoveChoice { LeaveConflict, UseNamed };
 // false, writing nothing, for a place that does not move (Conflict unless
 // `choice` is UseNamed, PlayerFileKept, CannotTell, NoFolder,
 // NothingToMove); throws on a failure while writing (the save goes back).
-// The rows are the caller's to point, then queueOldAnalysisRemoval().
+// The rows are the caller's to point, then queueOldAnalysisRemoval() with
+// `copied`: each file's hash, by extension, of the bytes read to copy it.
+using AnalysisSetDigests = std::map<std::string, infrastructure::hashing::Sha512Digest>;
 bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
                           const std::string &trackPath, const std::string &oldDat, const AnalysisFolderPlace &place,
-                          AnalysisMoveChoice choice = AnalysisMoveChoice::LeaveConflict);
+                          AnalysisMoveChoice choice = AnalysisMoveChoice::LeaveConflict, AnalysisSetDigests *copied = nullptr);
 
 // The old set `oldDat` names, backed up now, removed after the save's
 // commit (when change `changeId` landed) unless a row of export.pdb or
 // exportLibrary.db then still names it: a duplicate row, or another track
-// an old import gave the same files. Never at the cost of the save: a file
-// that cannot be removed stays, said in the log.
+// an old import gave the same files. Only files whose bytes are still the
+// ones `copied` hashed go. All stay where another program changed either
+// library during the save. Never at the cost of the save: a file that
+// cannot be removed stays, said in the log.
 void queueOldAnalysisRemoval(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
-                             const std::string &oldDat, const QString &changeId);
+                             const std::string &oldDat, const QString &changeId, AnalysisSetDigests copied);
 
 // Tests: called with each old file right before it is removed, after the
 // save's commit (a pull at the third place of a move).

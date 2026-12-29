@@ -7559,7 +7559,7 @@ endif()
     target_link_libraries(scratch_database_vfs_test PRIVATE seabass_edit Qt6::Core SQLite::SQLite3)
     add_test(NAME scratch_database_vfs_test COMMAND scratch_database_vfs_test)
 
-    add_executable(analysis_folder_move_test tests/analysis_folder_move_test.cpp)
+    add_executable(analysis_folder_move_test tests/analysis_folder_move_test.cpp tests/onelibrary_sql_apart.cpp)
     target_include_directories(analysis_folder_move_test PRIVATE src tests)
     target_link_libraries(analysis_folder_move_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
     add_test(NAME analysis_folder_move_test COMMAND analysis_folder_move_test

@@ -131,6 +131,7 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
     {
         const AnalysisFolderFix *fix;
         std::string newDat;
+        AnalysisSetDigests copied;  // of the bytes written as newDat's set
         std::vector<uint32_t> pdbIds;  // the rows of the track naming the old files, pointed at the new ones
         std::vector<std::int64_t> oneLibraryIds;
     };
@@ -163,13 +164,14 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
             }
             if (move.pdbIds.empty() && move.oneLibraryIds.empty()) {
                 // The look named them: an earlier change of this save moved
-                // the analysis (a relink) or changed the entry (#551 review,
-                // M5). Nothing of the song stays behind for this one.
+                // the analysis (a relink), or the entry changed since the
+                // scan (#551 review, M5, m11). Nothing of the song stays
+                // behind for this one.
                 ++m_left;
                 ctx.log().record(std::string(Label) + ": \"" + fix.name.toStdString() + "\": no entry names " + fix.oldDat
                                  + " any more: nothing left to move");
-                ctx.addSummaryNote(QStringLiteral("\"%1\": nothing was left to move: an earlier change of this save moved its "
-                                                  "analysis or changed its entry.")
+                ctx.addSummaryNote(QStringLiteral("\"%1\": nothing was left to move: its entry no longer names "
+                                                  "the old analysis files.")
                                        .arg(fix.name));
                 continue;
             }
@@ -178,7 +180,7 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
             const AnalysisFolderPlace place = placeForAnalysis(
                 root, fix.trackPath, fix.oldDat, [&](const std::string &dat) { return names(dat) || takenThisSave.contains(dat); },
                 listed);
-            if (!writeAnalysisAtPlace(ctx, Label, root, fix.trackPath, fix.oldDat, place, fix.choice)) {
+            if (!writeAnalysisAtPlace(ctx, Label, root, fix.trackPath, fix.oldDat, place, fix.choice, &move.copied)) {
                 leave(fix, place.why);
                 continue;
             }
@@ -246,7 +248,7 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
 
         // 3. The old files after the commit, where no row names them.
         for (const auto &move : moved) {
-            queueOldAnalysisRemoval(ctx, Label, root, move.fix->oldDat, id());
+            queueOldAnalysisRemoval(ctx, Label, root, move.fix->oldDat, id(), move.copied);
         }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));

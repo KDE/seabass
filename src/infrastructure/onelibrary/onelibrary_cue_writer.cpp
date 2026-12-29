@@ -5267,6 +5267,19 @@ std::vector<int64_t> OneLibraryCueWriter::rowsOfTrackNamingAnalysis(const std::s
     return contentIds;
 }
 
+std::vector<std::string> OneLibraryCueWriter::analysisFilesOfTrack(const std::string &filePath)
+{
+    SqlCipherDb &db = writeConnection();
+    if (!hasAnalysisPathColumn(db)) {
+        return {};
+    }
+    try {
+        return analysisFilesOf(db, contentIdsOfFile(db, toContentPath(m_stickRoot, filePath)), true);
+    } catch (const OneLibraryRowMissing &) {
+        return {};
+    }
+}
+
 int OneLibraryCueWriter::setAnalysisPathOfTrack(const std::string &filePath, const std::string &analyzePath,
                                                 const std::string &newAnalyzePath, std::vector<int64_t> *pointedIds)
 {

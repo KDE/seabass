@@ -17,6 +17,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cerrno>
@@ -29,11 +30,13 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "application/path_key.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/analysis_folder_move.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/remove_junk_cue_change.hpp"
@@ -43,6 +46,7 @@
 #include "gui/undo_tracking.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -57,10 +61,12 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "scratch_path.hpp"
 
 // After the OneLibrary headers: it brings sqlite3.h.
 #include "engine_change_fixture.hpp"
+#include "onelibrary_sql_apart.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass;
@@ -69,6 +75,27 @@ using seabass::pathToUtf8;
 
 namespace
 {
+
+// A change that runs `run`, for what a save does around it.
+class ScriptedChange : public gui::PendingChange
+{
+public:
+    ScriptedChange(QString id, std::string file, std::function<gui::ChangeOutcome(gui::SaveContext &)> run)
+        : m_id(std::move(id)), m_file(std::move(file)), m_run(std::move(run))
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return "apply " + m_id; }
+    QString unit() const override { return "tracks"; }
+    QStringList formatsTouched() const override { return {QStringLiteral("rekordbox")}; }
+    std::vector<gui::BackupTarget> filesToBackup(gui::SaveContext &) const override { return {{m_file, "analysis-folder-test", true}}; }
+    gui::ChangeOutcome apply(gui::SaveContext &ctx) override { return m_run(ctx); }
+
+private:
+    QString m_id;
+    std::string m_file;
+    std::function<gui::ChangeOutcome(gui::SaveContext &)> m_run;
+};
 
 bool runs(int n)
 {
@@ -1171,6 +1198,176 @@ int main(int argc, char **argv)
         std::cout << "case 15 (a lost flush: the old analysis stays) OK\n";
     }
 
+    // 16. Another program writes exportLibrary.db while the save waits for
+    //     export.pdb (#514, #551 review M6): read after the commit, the
+    //     library shows Seabass's rows through its own log, which is set
+    //     aside afterwards. The other program's rows may name the old
+    //     files, so they stay.
+    if (runs(16)) {
+        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_16");
+        const std::vector<Track> tracks = misplaced(stick, 1);
+        const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+        const fs::path library = pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(stick.pioneer)));
+        // Theirs: the library as it was before the save, a playlist renamed.
+        // Its rows name the old files.
+        std::string theirs;
+        {
+            const fs::path copy = library.parent_path() / "theirs.db";
+            fs::copy_file(library, copy);
+            const std::string renamed = testing::oneLibrarySqlApart(
+                pathToUtf8(copy), "UPDATE playlist SET name = 'theirs' WHERE playlist_id = (SELECT MIN(playlist_id) FROM playlist);", false);
+            std::ifstream in(copy, std::ios::binary);
+            theirs.assign(std::istreambuf_iterator<char>(in), {});
+            in.close();
+            fs::remove(copy);
+            if (!renamed.empty() || theirs.empty()) {
+                std::cerr << "FAILED: case 16: their copy of exportLibrary.db could not be made: " << renamed << "\n";
+                return 1;
+            }
+        }
+        std::atomic<bool> asked = false;
+        std::atomic<bool> open = true;
+        std::atomic<bool> wrote = false;
+        // From a later change on, which writes export.pdb again, as in
+        // #514's case 6: the move has written exportLibrary.db by then.
+        std::atomic<bool> armed = false;
+        const auto held = [&](const std::string &path) {
+            const bool isPdb = armed && open && pathFromUtf8(path) == pdb;
+            asked = asked || isPdb;
+            return isPdb;
+        };
+        infrastructure::fileIsOpenForTesting() = held;
+        infrastructure::fileIsUnreadableForTesting() = held;
+        std::atomic<bool> stop = false;
+        std::thread other([&] {
+            while (!asked && !stop) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (asked) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                std::fstream out(library, std::ios::binary | std::ios::in | std::ios::out);
+                out.write(theirs.data(), static_cast<std::streamsize>(theirs.size()));
+                out.close();
+                fs::resize_file(library, theirs.size());
+                wrote = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+            open = false;
+        });
+        Saved saved;
+        saved.change = std::make_shared<gui::FixAnalysisFolderChange>(gui::pathToQString(stick.pioneer),
+                                                                      std::vector<gui::AnalysisFolderFix>{fixOf(tracks[0])});
+        const auto writesPdb = std::make_shared<ScriptedChange>("writes-pdb", pathToUtf8(pdb), [&](gui::SaveContext &) {
+            armed = true;
+            std::string bytes;
+            {
+                std::ifstream in(pdb, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            return infrastructure::writeFileDurablyAtomic(pathToUtf8(pdb), bytes) ? gui::ChangeOutcome::success()
+                                                                                    : gui::ChangeOutcome::failure("export.pdb not written");
+        });
+        saved.result = testing::saveChanges({std::shared_ptr<gui::PendingChange>(saved.change), writesPdb}, stick.pioneerPath(), {});
+        stop = true;
+        other.join();
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        std::cout << "  the other program " << (wrote ? "wrote" : "did not write") << "; save "
+                  << (saved.result.error.isEmpty() ? "went through" : "failed: " + saved.result.error.toStdString())
+                  << ", moved " << saved.change->unitsWritten() << "\n";
+        if (!wrote || !saved.result.error.isEmpty() || !saved.result.warning.contains(QStringLiteral("Another program changed"))) {
+            std::cerr << "FAILED: case 16: not the save this is about (warning: " << saved.result.warning.toStdString() << ")\n";
+            return 1;
+        }
+        if (!fs::exists(onStick(stick.root, tracks[0].dat))) {
+            std::cerr << "FAILED: case 16: the old analysis was removed although another program wrote the library (notes: "
+                      << saved.result.notes.join(" | ").toStdString() << ")\n";
+            return 1;
+        }
+        if (!saved.result.notes.join(" ").contains(QStringLiteral("Another program changed the stick's library during this save"))) {
+            std::cerr << "FAILED: case 16: the summary does not say why the old files stay: "
+                      << saved.result.notes.join(" | ").toStdString() << "\n";
+            return 1;
+        }
+        std::cout << "case 16 (another program wrote the library: the old analysis stays) OK\n";
+    }
+
+    // 17. The repoints of a change that landed outlive the rollback of a
+    //     later one, which closes the save's index (#551 review, S11); a
+    //     change rolled back takes its own away, in both libraries.
+    if (runs(17)) {
+        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_17");
+        const std::vector<Track> tracks = misplaced(stick, 2);
+        const QString pioneer = QString::fromStdString(pathToUtf8(stick.pioneer));
+        const std::string pdbFile = pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb");
+        std::string contentId;
+        for (const auto &row : infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll()) {
+            if (application::normalizedPathKey(stickPathOf(row.filePath, stick.root)) == application::normalizedPathKey(tracks[0].path)) {
+                contentId = row.sourceId;
+            }
+        }
+        if (contentId.empty()) {
+            std::cerr << "FAILED: case 17: the song has no exportLibrary.db row\n";
+            return 1;
+        }
+        const auto key = [](const std::string &path) { return application::normalizedPathKey(path); };
+        const auto names = [&](const std::vector<std::string> &files, const std::string &dat) {
+            return std::any_of(files.begin(), files.end(), [&](const std::string &file) {
+                return key(file).ends_with(key(dat));
+            });
+        };
+        for (const bool landed : {true, false}) {
+            const std::string label = landed ? "landed, then another rolled back" : "rolled back itself";
+            const std::string elsewhere = tracks[1].dat;
+            std::optional<std::string> pathAfter;
+            std::vector<std::string> filesAfter;
+            const auto repoint = [&](gui::SaveContext &ctx) {
+                gui::sharedAnlzPathIndex(ctx, pioneer);
+                gui::oneLibraryCueFiles(ctx, pathToUtf8(stick.pioneer), contentId);
+                gui::analysisPathsRepointed(ctx, pioneer, {tracks[0].pdbId}, {std::stoll(contentId)}, elsewhere);
+            };
+            std::vector<std::shared_ptr<gui::PendingChange>> changes;
+            changes.push_back(std::make_shared<ScriptedChange>("repoints", pdbFile, [&](gui::SaveContext &ctx) {
+                repoint(ctx);
+                if (!landed) {
+                    throw infrastructure::engine::DamagedEngineRowError("a damaged row, for the test");
+                }
+                return gui::ChangeOutcome::success();
+            }));
+            if (landed) {
+                changes.push_back(std::make_shared<ScriptedChange>("rolled-back", pdbFile, [&](gui::SaveContext &ctx) {
+                    gui::sharedAnlzPathIndex(ctx, pioneer);
+                    throw infrastructure::engine::DamagedEngineRowError("a damaged row, for the test");
+                    return gui::ChangeOutcome::success();
+                }));
+            }
+            changes.push_back(std::make_shared<ScriptedChange>("asks", pdbFile, [&](gui::SaveContext &ctx) {
+                if (const auto *index = gui::sharedAnlzPathIndex(ctx, pioneer)) {
+                    pathAfter = index->pathFor(tracks[0].pdbId);
+                }
+                filesAfter = gui::oneLibraryCueFiles(ctx, pathToUtf8(stick.pioneer), contentId);
+                return gui::ChangeOutcome::success();
+            }));
+            const auto result = testing::saveChanges(changes, stick.pioneerPath(), {});
+            if (!result.error.isEmpty()) {
+                std::cerr << "FAILED: case 17, " << label << ": the save failed: " << result.error.toStdString() << "\n";
+                return 1;
+            }
+            const std::string wanted = landed ? elsewhere : tracks[0].dat;
+            if (!pathAfter || key(*pathAfter) != key(wanted)) {
+                std::cerr << "FAILED: case 17, " << label << ": the index gives " << (pathAfter ? *pathAfter : std::string("nothing"))
+                          << ", not " << wanted << "\n";
+                return 1;
+            }
+            if (!names(filesAfter, wanted)) {
+                std::cerr << "FAILED: case 17, " << label << ": OneLibrary's list does not give " << wanted << "\n";
+                return 1;
+            }
+            std::cout << "  " << label << ": OK\n";
+        }
+        std::cout << "case 17 (repoints across a rollback) OK\n";
+    }
+
     if (runs(13)) {
         for (const bool empty : {true, false}) {
             const std::string label = empty ? "an empty .EXT" : "an .EXT without a path";
@@ -1217,15 +1414,16 @@ int main(int argc, char **argv)
     //     grid, or a file the moving set lacks, is a conflict, which the
     //     row says, and a save without the DJ's choice leaves both.
     if (runs(14)) {
-        for (const char variant : {'g', 'x', 'c'}) {
+        for (const char variant : {'g', 'x', 'c', 'd'}) {
             const std::string label = variant == 'g' ? "another beat grid"
                 : variant == 'x'                     ? "a .2EX only the copy has"
-                                                     : "a hot cue 30 ms away (#551 review, M4)";
+                : variant == 'c'                     ? "a hot cue 30 ms away (#551 review, M4)"
+                                                     : "a hot cue 30 ms away in the .DAT's own list only (#551 review, S14)";
             const auto stick = testing::makeEngineChangeStick(fixture, std::string("analysis_folder_14") + variant);
             const Track track = misplaced(stick, 1).front();
             const std::string at = freePlaceOf(stick, track);
             const domain::CuePoint pad = freeHotCue(track);
-            if (variant == 'c') {
+            if (variant == 'c' || variant == 'd') {
                 // The same hot cue on both, then nudged in the copy.
                 std::vector<domain::CuePoint> cues = cuesAt(stick, track.dat);
                 cues.push_back(pad);
@@ -1244,6 +1442,38 @@ int main(int argc, char **argv)
                 infrastructure::rekordbox::RekordboxCueWriter writer(pathToUtf8(stick.pioneer));
                 writer.setWritesCueNames(true);
                 assert(writer.writeCuesToAnalysisFile(at, cues));
+            } else if (variant == 'd') {
+                // Only in the list older players read: the .EXT's stays.
+                auto dat = infrastructure::rekordbox::AnlzFile::readRaw(pathToUtf8(onStick(stick.root, at)));
+                bool nudged = false;
+                for (auto &section : dat.sections) {
+                    if (section.fourcc != 0x50434F42
+                        || infrastructure::rekordbox::readU32BE(section.rawBytes, 12) != infrastructure::rekordbox::CueListTypeHot) {
+                        continue;
+                    }
+                    auto entries = infrastructure::rekordbox::AnlzLegacyCueCodec::decodeCues(section.rawBytes);
+                    for (auto &entry : entries) {
+                        if (entry.hotCueNumber == static_cast<std::uint32_t>(pad.hotCueNumber)) {
+                            entry = infrastructure::rekordbox::movedTo(entry, entry.timeMs + 30, entry.loopEndMs);
+                            nudged = true;
+                        }
+                    }
+                    section.rawBytes = infrastructure::rekordbox::AnlzLegacyCueCodec::encodeCues(entries, infrastructure::rekordbox::CueListTypeHot);
+                }
+                if (!nudged) {
+                    std::cerr << "FAILED: case 14: the copy's .DAT has no hot cue list with the pad\n";
+                    return 1;
+                }
+                std::ofstream(onStick(stick.root, at), std::ios::binary | std::ios::trunc) << dat.toBytes();
+                const auto a = cuesAt(stick, at);
+                const auto b = cuesAt(stick, track.dat);
+                const bool same = a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const auto &x, const auto &y) {
+                    return x.kind == y.kind && x.hotCueNumber == y.hotCueNumber && std::fabs(x.positionMs - y.positionMs) < 0.5;
+                });
+                if (!same) {
+                    std::cerr << "FAILED: case 14: the .EXT's cue points differ too, so this proves nothing\n";
+                    return 1;
+                }
             } else if (variant == 'g') {
                 const fs::path dat = onStick(stick.root, at);
                 std::string bytes = testing::fileBytes(dat);
@@ -1272,6 +1502,7 @@ int main(int argc, char **argv)
             }
             const std::string says = variant == 'g' ? "beat grid"
                 : variant == 'x'                    ? ".2EX"
+                : variant == 'd'                    ? ".DAT's own cue points"
                                                     : std::string("hot cue ") + static_cast<char>('A' + pad.hotCueNumber - 1) + " is at";
             if (look.why.find(says) == std::string::npos) {
                 std::cerr << "FAILED: case 14, " << label << ": the row does not say what differs: " << look.why << "\n";

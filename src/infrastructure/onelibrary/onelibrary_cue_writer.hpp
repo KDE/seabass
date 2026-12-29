@@ -699,6 +699,10 @@ public:
     // look before anything is written. None for a database without the
     // column, or where no row lists the file.
     std::vector<int64_t> rowsOfTrackNamingAnalysis(const std::string &filePath, const std::string &analyzePath);
+    // The analysis files the content rows of `filePath` (absolute, on the
+    // stick) name now, as this writer has them. None where rowsOf... has
+    // none.
+    std::vector<std::string> analysisFilesOfTrack(const std::string &filePath);
     // Points the content rows of `filePath` (absolute, on the stick) that
     // name `analyzePath` at `newAnalyzePath` instead (#551): the track's
     // analysis moved to the folder its path gives. Compared by
