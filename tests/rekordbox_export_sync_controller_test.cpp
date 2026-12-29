@@ -2553,6 +2553,44 @@ void testPlacesFollowTheirTrack()
         fresh();
         model.resolveAllConflicts(false);
         assert((answeredAlike() == std::map<std::string, bool>{{"playlist:asked-a", true}, {"playlist:asked-b", true}}));
+        // "Keep Engine's for the rest" makes and renames no playlist: such a
+        // question stays open. The button counts what it answers (#570).
+        {
+            d::EngineUpdateConflict guess;
+            guess.header = header("playlist:guess", {}, false);
+            guess.header.conflict = true;
+            guess.rekordboxSide = "Rename";
+            guess.engineSide = "Keep and create";
+            d::PlaylistRename rename;
+            rename.header = guess.header;
+            rename.fromPath = "Old";
+            rename.toPath = "New";
+            guess.rekordboxChoice.emplace_back(rename);
+            d::PlaylistCreate create;
+            create.header = guess.header;
+            create.path = "New";
+            guess.engineChoice.emplace_back(create);
+            proposal.conflicts.push_back(guess);
+            d::EngineUpdateConflict needsDeleted;
+            needsDeleted.header = header("rating:needs-a", {"track:a"}, false);
+            needsDeleted.header.conflict = true;
+            needsDeleted.rekordboxSide = "Set";
+            needsDeleted.engineSide = "Put back";
+            d::MetadataEdit back;
+            back.header = needsDeleted.header;
+            back.pathKey = "a";
+            needsDeleted.engineChoice.emplace_back(back);
+            proposal.conflicts.push_back(needsDeleted);
+        }
+        fresh();
+        assert(model.unresolvedConflictCount() == 4 && model.openAnswerCount() == 2);
+        model.resolveAllConflicts(false, true);
+        assert((answeredAlike()
+                == std::map<std::string, bool>{{"playlist:asked-a", true},
+                                               {"playlist:asked-b", true},
+                                               {"playlist:guess", false},
+                                               {"rating:needs-a", false}}));
+        assert(model.openAnswerCount() == 0 && ticked().empty());
         proposal = before;
     }
     deleted(1);

@@ -1682,12 +1682,52 @@ void testLeftOpenWithoutARecord()
                     ++failed;
                 }
             }
+            // The DJ may have put Engine's in order since: never ticked.
+            for (const auto &edit : p.membership) {
+                if (edit.header.checkedByDefault && edit.header.key == orderItemKey(1)
+                    && isLeftOpen(*record, edit.header.key)) {
+                    std::cerr << "FAIL left open without a record, " << what << ": the order comes back ticked\n";
+                    ++failed;
+                }
+            }
             const auto after = openRows(p);
             if (after != before) {
                 std::cerr << "FAIL left open without a record, " << what << ", after " << save << ": was" << text(before)
                           << ", is" << text(after) << "\n";
                 ++failed;
             }
+        }
+    }
+    // A track put into one of two playlists of one name while that question
+    // is open: with their names apart again it is offered, not taken for one
+    // Engine took out.
+    {
+        World w = listed("P", {}, "", {});
+        w.rekordboxPlaylists = {{"P", false, 1}, {"Q", false, 2}};
+        w.enginePlaylists = {{"P", false, 1}, {"Q", false, 1}};
+        byKey(w.rekordbox, lowerKey(Same))->playlists = {{"P", 0, 1}};
+        byKey(w.rekordbox, lowerKey(Third))->playlists = {{"Q", 0, 2}};
+        byKey(w.engine, lowerKey(Same))->playlists = {{"P", 0}};
+        byKey(w.engine, lowerKey(Third))->playlists = {{"Q", 0}};
+        const RekordboxBaseline base = baselineOf(w);
+        World shared = w;
+        shared.rekordboxPlaylists = {{"P", false, 1}, {"P", false, 2}};
+        byKey(shared.rekordbox, lowerKey(Third))->playlists = {{"P", 0, 2}};
+        byKey(shared.rekordbox, lowerKey(Also))->playlists = {{"P", 1, 2}};
+        const auto asked = plan(shared, base);
+        assert(asked.conflicts.size() == 1
+               && asked.conflicts[0].header.reason == EngineUpdateReason::RekordboxPathShared
+               && asked.conflicts[0].header.key == playlistItemKey(2));
+        const auto record = recordAfterSave(base, shared, asked);
+        World apart = w;
+        byKey(apart.rekordbox, lowerKey(Also))->playlists = {{"Q", 1, 2}};
+        const auto p = plan(apart, record);
+        const bool offered = std::any_of(p.membership.begin(), p.membership.end(), [&](const MembershipEdit &edit) {
+            return edit.kind == MembershipEdit::Kind::Add && edit.header.key == memberItemKey(2, lowerKey(Also));
+        });
+        if (!offered) {
+            std::cerr << "FAIL two playlists of one name: the track put in while the question was open is not offered\n";
+            ++failed;
         }
     }
     // Left open, and then the same in both libraries: the mark goes, and the

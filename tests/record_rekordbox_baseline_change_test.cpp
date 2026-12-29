@@ -425,6 +425,22 @@ int main(int argc, char **argv)
         const auto again = testing::readBaseline(stick);
         assert(again && !domain::isLeftOpen(*again, "track:late") && "landed with the retry");
         assert(!domain::isLeftOpen(*again, "track:landed") && domain::isLeftOpen(*again, "track:nobody answered"));
+
+        // Stopped, undone (the record is gone with it), and stopped again.
+        auto anew = std::make_shared<RecordRekordboxBaselineChange>(
+            testing::stickRootOf(stick), next,
+            RecordRekordboxBaselineChange::AppliedBy{{stopId.toStdString(), {"track:landed"}},
+                                                     {lateId.toStdString(), {"track:late"}}});
+        anew->asksAgain({"track:landed", "track:late", "track:nobody answered"});
+        for (int time = 0; time < 2; ++time) {
+            fs::remove(testing::baselineFileOf(stick));
+            const SaveLoopResult halfway = testing::saveChanges(
+                {std::make_shared<CancellingChange>(stopId), std::make_shared<testing::FailingChange>(lateId), anew},
+                stick.pioneerPath(), stick.enginePath());
+            assert(halfway.cancelled && halfway.appliedIds.contains(stopId));
+            const auto open = testing::readBaseline(stick);
+            assert(open && domain::isLeftOpen(*open, "track:late") && "not reached: open, the second time too");
+        }
         std::cout << "case 3b (#570: an answer that did not land is asked again, also after a retry) OK\n";
     }
 
