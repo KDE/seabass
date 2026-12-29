@@ -90,6 +90,10 @@ FailedFlushStore::Notes FailedFlushStore::read() const
         note.flush.unplugged = o.value(QStringLiteral("unplugged")).toBool();
         note.flush.again = o.value(QStringLiteral("again")).toBool();
         note.flush.onlyPulled = o.value(QStringLiteral("onlyPulled")).toBool();
+        for (const QJsonValue &backup : o.value(QStringLiteral("cutBackups")).toArray()) {
+            note.cutBackups.append(backup.toString());
+        }
+        note.wholeBackup = o.value(QStringLiteral("wholeBackup")).toString();
         if (const QString key = o.value(QStringLiteral("stick")).toString(); !key.isEmpty()) {
             notes.insert(key, note);
         }
@@ -122,7 +126,9 @@ void FailedFlushStore::update(const std::function<bool(Notes &)> &change) const
                                     {QStringLiteral("mountPoint"), it->mountPoint},
                                     {QStringLiteral("unplugged"), it->flush.unplugged},
                                     {QStringLiteral("again"), it->flush.again},
-                                    {QStringLiteral("onlyPulled"), it->flush.onlyPulled}});
+                                    {QStringLiteral("onlyPulled"), it->flush.onlyPulled},
+                                    {QStringLiteral("cutBackups"), QJsonArray::fromStringList(it->cutBackups)},
+                                    {QStringLiteral("wholeBackup"), it->wholeBackup}});
         }
         const QByteArray text = QJsonDocument(QJsonObject{{QStringLiteral("sticks"), list}}).toJson();
         QSaveFile file(m_path);
@@ -139,19 +145,35 @@ void FailedFlushStore::update(const std::function<bool(Notes &)> &change) const
     }
 }
 
-std::optional<application::EarlierFailedFlush> FailedFlushStore::find(const QString &key) const
+std::optional<application::EarlierFailedFlush> FailedFlushStore::find(const QString &key, const QString &backup) const
 {
     const std::lock_guard<std::mutex> mine(storeMutex());
     const Notes notes = read();
     const auto it = notes.constFind(key);
-    return it == notes.cend() ? std::nullopt : std::optional(it->flush);
+    if (it == notes.cend() || (!backup.isEmpty() && it->wholeBackup == backup)) {
+        return std::nullopt;
+    }
+    return it->flush;
 }
 
-void FailedFlushStore::noteFailed(const QString &key, const QString &mountPoint) const
+FailedFlushStore::Note &FailedFlushStore::noteOf(Notes &notes, const QString &key, const QString &mountPoint, const QString &backup)
+{
+    if (!notes.contains(key)) {
+        notes[key].flush = {.unplugged = true, .again = false, .onlyPulled = true};
+    }
+    Note &note = notes[key];
+    note.mountPoint = mountPoint;
+    if (!note.cutBackups.contains(backup)) {
+        note.cutBackups.append(backup);
+    }
+    note.wholeBackup.clear();  // written over from here on
+    return note;
+}
+
+void FailedFlushStore::noteFailed(const QString &key, const QString &mountPoint, const QString &backup) const
 {
     update([&](Notes &notes) {
-        Note &note = notes[key];
-        note.mountPoint = mountPoint;
+        Note &note = noteOf(notes, key, mountPoint, backup);
         note.flush.again = note.flush.again || (note.flush.unplugged && !note.flush.onlyPulled);
         note.flush.unplugged = false;
         note.flush.onlyPulled = false;
@@ -159,14 +181,37 @@ void FailedFlushStore::noteFailed(const QString &key, const QString &mountPoint)
     });
 }
 
-void FailedFlushStore::notePulled(const QString &key, const QString &mountPoint) const
+void FailedFlushStore::noteWriting(const QString &key, const QString &mountPoint, const QString &backup) const
 {
     update([&](Notes &notes) {
-        const bool known = notes.contains(key);
-        Note &note = notes[key];
-        note.mountPoint = mountPoint;
-        note.flush.onlyPulled = !known || note.flush.onlyPulled;
-        note.flush.unplugged = true;
+        noteOf(notes, key, mountPoint, backup);
+        return true;
+    });
+}
+
+void FailedFlushStore::notePulled(const QString &key, const QString &mountPoint, const QString &backup) const
+{
+    update([&](Notes &notes) {
+        noteOf(notes, key, mountPoint, backup).flush.unplugged = true;
+        return true;
+    });
+}
+
+void FailedFlushStore::noteSound(const QString &key, const QString &backup) const
+{
+    update([&](Notes &notes) {
+        const auto it = notes.find(key);
+        if (it == notes.end()) {
+            return false;
+        }
+        it->cutBackups.removeAll(backup);
+        if (it->cutBackups.isEmpty()) {
+            notes.erase(it);
+            return true;
+        }
+        // The stick took all of it: what failed before that is over.
+        it->flush = {.unplugged = true, .again = false, .onlyPulled = true};
+        it->wholeBackup = backup;
         return true;
     });
 }

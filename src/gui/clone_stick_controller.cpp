@@ -522,9 +522,7 @@ void CloneStickController::start(bool exact)
     options.libraryCheck = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary);
     options.targetLabel = m_targetLabel.toStdString();
     const QString flushKey = FailedFlushStore::keyFor(m_targetIdAtRead, m_targetRoot);
-    options.earlierFailedFlush = FailedFlushStore().find(flushKey);
-    options.onFlushFailed = [flushKey, place = m_targetRoot] { FailedFlushStore().noteFailed(flushKey, place); };
-    options.onPulledWhileWriting = [flushKey, place = m_targetRoot] { FailedFlushStore().notePulled(flushKey, place); };
+    const QString targetRoot = m_targetRoot;
     QPointer<CloneStickController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();
     options.onProgress = [self, lastPost](const CloneProgress &progress) {
@@ -553,7 +551,7 @@ void CloneStickController::start(bool exact)
     // Awake for the whole copy: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Copying a DJ library to a USB stick"));
     m_runWatcher.setFuture(
-        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath]() mutable {
+        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath, flushKey, targetRoot]() mutable {
         auto result = std::make_shared<RunResult>();
         result->refusal = refuseIfDjSoftwareRunning();
         if (!result->refusal.isEmpty()) {
@@ -590,7 +588,21 @@ void CloneStickController::start(bool exact)
             const auto fingerprint = readLibraryFingerprintUncached(rekordboxPath, enginePath, cancel);
             return fingerprint ? fingerprint->serialize() : std::string();
         };
+        const FailedFlushStore flushes;
+        const QString backup = pathToQString(options.backup.archivePath.lexically_normal());
+        options.earlierFailedFlush = flushes.find(flushKey, backup);
+        options.onFlushFailed = [&] { flushes.noteFailed(flushKey, targetRoot, backup); };
+        options.onFirstWrite = [&] { flushes.noteWriting(flushKey, targetRoot, backup); };
+        options.onPulledWhileWriting = [&] { flushes.notePulled(flushKey, targetRoot, backup); };
         result->outcome = CloneStick::execute(options);
+        // Here, not when the page hears of it: the page can be closed by then.
+        // Also with problems of another kind, and when a run stopped with
+        // everything it wrote on the stick and none before it was in doubt.
+        if (result->outcome.restoreStarted
+            && (application::everyFileIsThere(result->outcome.restore)
+                || (!options.earlierFailedFlush && !result->outcome.restore.writesUnconfirmed))) {
+            flushes.noteSound(flushKey, backup);
+        }
         return result;
     }));
 }
@@ -648,11 +660,6 @@ void CloneStickController::onRunFinished()
         // finish on it is nothing left to finish (#232).
         if (result->refusal.isEmpty() && status == Status::Cloned && !m_targetIdAtRead.isEmpty()) {
             UnfinishedRestoreStore().remove(m_targetIdAtRead);
-        }
-        // Also with problems of another kind: every later copy would read
-        // every file for it.
-        if (result->refusal.isEmpty() && result->outcome.restoreStarted && application::everyFileIsThere(result->outcome.restore)) {
-            FailedFlushStore().remove(FailedFlushStore::keyFor(m_targetIdAtRead, m_targetRoot));
         }
     } else {
         m_writeHold.release();

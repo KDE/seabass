@@ -111,6 +111,30 @@ int main(int argc, char **argv)
     check(state(store, nameless) == Is::Unplugged, "a stick without an identity, pulled: what is there next is compared");
     store.remove(nameless);
 
+    // Noted before the first write, for a run that is never heard of again,
+    // and which backup it was of.
+    const QString x = QStringLiteral("/backups/X.zip");
+    const QString y = QStringLiteral("/backups/Y.zip");
+    const QString z = QStringLiteral("/backups/Z.zip");
+    store.noteWriting(a, placeA, x);
+    check(FailedFlushStore(path).find(a, x)->onlyPulled && state(store, a) == Is::Unplugged, "writing: as pulled, from the start");
+    store.noteSound(a, x);
+    check(state(store, a) == Is::Unknown, "all of it there: no note");
+    store.noteWriting(a, placeA, x);
+    check(store.find(a, y).has_value(), "X cut short: Y may share its songs");
+    store.noteWriting(a, placeA, y);
+    store.noteSound(a, y);
+    check(!store.find(a, y) && FailedFlushStore(path).find(a, x) && store.find(a, z), "Y whole: only X and others are in doubt");
+    store.noteWriting(a, placeA, z);
+    check(store.find(a, y).has_value(), "Z writes over it: Y is in doubt until Z is there");
+    store.noteSound(a, z);
+    store.noteSound(a, x);
+    check(state(store, a) == Is::Unknown, "X whole too: no note");
+    store.noteFailed(a, placeA, x);
+    store.noteWriting(a, placeA, x);
+    check(state(store, a) == Is::Standing, "writing again after a failed flush: that note stands");
+    store.remove(a);
+
     // A folder in the way: the file can be neither read nor written.
     QFile::remove(path);
     fs::create_directories(scratch / "sub" / "failed-flushes.json" / "in the way");

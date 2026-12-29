@@ -50,6 +50,7 @@ struct CloneStickOptions
     // Of the target; see RestoreOptions.
     std::optional<EarlierFailedFlush> earlierFailedFlush;
     std::function<void()> onFlushFailed;
+    std::function<void()> onFirstWrite;
     std::function<void()> onPulledWhileWriting;
     CancellationToken cancel = CancellationToken::none();
     std::function<void(const CloneProgress &)> onProgress;

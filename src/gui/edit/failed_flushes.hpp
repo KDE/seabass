@@ -6,6 +6,7 @@
 
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <optional>
@@ -16,7 +17,8 @@ namespace seabass::gui
 {
 
 // The sticks a restore or a clone wrote to whose flush failed (#532), or that
-// were pulled while it wrote (#604, noted as unplugged already), kept
+// were pulled while it wrote (#604, noted as unplugged already, and from the
+// first write on: the computer can go off), kept
 // on this computer: its memory, in which the lost files still read well,
 // outlives a restart of Seabass. A note stands until the stick is seen gone
 // (or is not there as Seabass starts), is kept after that so that a second
@@ -36,11 +38,19 @@ public:
     // one the place, whose note goes as soon as that stick does.
     static QString keyFor(const QString &strongId, const QString &mountPoint);
 
-    std::optional<application::EarlierFailedFlush> find(const QString &key) const;
-    void noteFailed(const QString &key, const QString &mountPoint) const;
+    // For a run of `backup`: nothing when it has been put on the stick whole
+    // since, though another backup's files are still in doubt.
+    std::optional<application::EarlierFailedFlush> find(const QString &key, const QString &backup = {}) const;
+    void noteFailed(const QString &key, const QString &mountPoint, const QString &backup = {}) const;
+    // Before the first write of a run of `backup`. A note that is there stays.
+    void noteWriting(const QString &key, const QString &mountPoint, const QString &backup) const;
     // The stick was pulled while files were written to it. Also without an
     // identity: whatever stick is at that place next is compared once.
-    void notePulled(const QString &key, const QString &mountPoint) const;
+    void notePulled(const QString &key, const QString &mountPoint, const QString &backup = {}) const;
+    // What the run of `backup` wrote is on the stick. The note goes, unless
+    // another backup was cut short there: songs only that one has were not
+    // looked at (#604).
+    void noteSound(const QString &key, const QString &backup) const;
     void remove(const QString &key) const;
     // The stick at `mountPoint` is gone.
     void stickGone(const QString &mountPoint) const;
@@ -57,12 +67,15 @@ private:
     {
         QString mountPoint;
         application::EarlierFailedFlush flush;
+        QStringList cutBackups;  // whose files may be there without all of their content
+        QString wholeBackup;     // the last one that was put there whole since
     };
     using Notes = QMap<QString, Note>;
     Notes read() const;
     // Under the lock: what `change` makes of the notes, written when it
     // says that it changed them.
     void update(const std::function<bool(Notes &)> &change) const;
+    static Note &noteOf(Notes &notes, const QString &key, const QString &mountPoint, const QString &backup);
     static bool noteUnplugged(Notes &notes, const std::function<bool(const QString &key, const Note &)> &gone);
 
     QString m_path;

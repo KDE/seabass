@@ -41,6 +41,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "gui/edit/stick_write_costs.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
@@ -50,6 +51,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/engine/engine_pending_journals.hpp"
+#include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -3470,6 +3472,55 @@ bool rekordboxRuns(const std::string &name)
 }
 
 #if !defined(_WIN32)
+// A restore of `archive`, or a copy of stick A, onto stick B from a new page.
+// What that page says when it is over.
+QString restoreOrCopyOntoB(Fixture &f, const fs::path &archive, bool copy, bool exact)
+{
+    if (copy) {
+        auto clone = configureAClone(f, f.stickA, "STICKA", f.stickB, "STICKB");
+        clone->start(exact);
+        spinUntil([&] { return !clone->busy() && !clone->result().isEmpty(); });
+        return clone->result().value("status").toString() + QStringLiteral(": ") + clone->statusMessage() + clone->errorMessage();
+    }
+    letRestoreGo = true;
+    seabass::infrastructure::media::setStandInSticksForTesting([root = f.stickB] {
+        DetectedStick stick;
+        stick.devicePath = "/dev/seabass-test-sdz1";
+        stick.mountPoint = seabass::pathToUtf8(root);
+        stick.label = "STICKB";
+        stick.mounted = true;
+        return std::vector<DetectedStick>{stick};
+    });
+    const QString target = pathToQString(f.stickB);
+    StickJobs *jobs = StickJobs::instance();
+    auto *page = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
+    page->setArchivePath(pathToQString(archive));
+    page->refresh();
+    spinUntil([&] { return !page->disks().isEmpty(); });
+    page->analyze(target);
+    spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); });
+    page->restore(target, exact);
+    spinUntil([&] { return !page->busy() && !jobs->running() && !page->result().isEmpty(); });
+    const QString said = page->statusMessage() + page->errorMessage();
+    jobs->takeUnseen(page);
+    jobs->close(page);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    return said;
+}
+
+// Stick A's song on stick B with its size and time, but not its content.
+void tearTheSongOnB(const Fixture &f)
+{
+    const fs::path song = f.stickB / "Contents" / "a.mp3";
+    writeFile(song, std::string(100'000, 'a') + std::string(200'000, '\0'));
+    fs::last_write_time(song, fs::last_write_time(f.stickA / "Contents" / "a.mp3"));
+}
+
+bool theSongOnBIsWhole(const Fixture &f)
+{
+    return bytesOf(f.stickB / "Contents" / "a.mp3") == bytesOf(f.stickA / "Contents" / "a.mp3");
+}
+
 // A restore or a copy onto stick B whose flush fails, and the same again
 // without unplugging the stick (#532): every file reads well from the
 // computer's memory and the flush has nothing to report any more, so the
@@ -3486,15 +3537,6 @@ void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
     writeFile(extra, std::string(5000, 'x'));
     // Something for the first run to write.
     writeFile(f.stickB / "Contents" / "a.mp3", std::string(200'000, 'b'));
-    letRestoreGo = true;
-    seabass::infrastructure::media::setStandInSticksForTesting([root = f.stickB] {
-        DetectedStick stick;
-        stick.devicePath = "/dev/seabass-test-sdz1";
-        stick.mountPoint = seabass::pathToUtf8(root);
-        stick.label = "STICKB";
-        stick.mounted = true;
-        return std::vector<DetectedStick>{stick};
-    });
     bool lost = true;
     seabass::infrastructure::setFilesystemFlushForTests(
         [&lost, prefix = seabass::pathToUtf8(f.stickB)](const std::string &path, std::error_code &error) {
@@ -3504,32 +3546,7 @@ void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
             error = std::error_code(EIO, std::generic_category());
             return seabass::infrastructure::FilesystemFlush::Failed;
         });
-    // What the page says when it is over.
-    const auto run = [&]() -> QString {
-        QString said;
-        if (copy) {
-            auto clone = configureAClone(f, f.stickA, "STICKA", f.stickB, "STICKB");
-            clone->start(exact);
-            spinUntil([&] { return !clone->busy() && !clone->result().isEmpty(); });
-            said = clone->result().value("status").toString() + QStringLiteral(": ") + clone->statusMessage()
-                   + clone->errorMessage();
-        } else {
-            StickJobs *jobs = StickJobs::instance();
-            auto *page = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
-            page->setArchivePath(pathToQString(archive));
-            page->refresh();
-            spinUntil([&] { return !page->disks().isEmpty(); });
-            page->analyze(target);
-            spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); });
-            page->restore(target, exact);
-            spinUntil([&] { return !page->busy() && !jobs->running() && !page->result().isEmpty(); });
-            said = page->statusMessage() + page->errorMessage();
-            jobs->takeUnseen(page);
-            jobs->close(page);
-            spinUntil([jobs] { return jobs->countForTesting() == 0; });
-        }
-        return said;
-    };
+    const auto run = [&] { return restoreOrCopyOntoB(f, archive, copy, exact); };
     const QString first = run();
     expect(first.contains(QStringLiteral("Unplug it, plug it in again")), what + "the failure says to unplug the stick",
            first.toStdString());
@@ -3544,10 +3561,27 @@ void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
            what + "nor is it said to be done", second.toStdString());
 
     seabass::gui::StickEvents::instance().announceStickGone(target);
+    seabass::gui::setStickWriteKeyLookupForTesting([](const std::string &) {
+        seabass::gui::StickWriteKey key;
+        key.stickIdentifier = "hw:lost-a-write";
+        return std::optional(key);
+    });
+    if (!copy) {
+        tearTheSongOnB(f);
+    }
     const QString third = run();
     expect(fs::exists(extra) != exact, what + "unplugged since: as asked", third.toStdString());
     expect(!third.contains(QStringLiteral("with problems")) && !third.contains(QStringLiteral("Unplug")),
            what + "and done", third.toStdString());
+    if (!copy) {
+        // The stick lost a write while it was plugged in, and it shows: that
+        // counts as a read error of it, so the next restore reads all again.
+        expect(theSongOnBIsWhole(f), what + "the song it lost is written again");
+        tearTheSongOnB(f);
+        run();
+        expect(theSongOnBIsWhole(f), what + "and the stick is not trusted after it");
+    }
+    seabass::gui::setStickWriteKeyLookupForTesting({});
     seabass::infrastructure::setFilesystemFlushForTests({});
     seabass::infrastructure::media::setStandInSticksForTesting({});
     EditSessionRegistry::setStickRootOfFolderForTesting({});
@@ -3589,25 +3623,55 @@ void aPulledCopyStartedAgainIsWhole()
     seabass::gui::StickEvents::instance().announceStickGone(pathToQString(f.stickB));
     std::error_code ec;
     fs::rename(away, f.stickB, ec);
-    writeFile(song, std::string(100'000, 'a') + std::string(200'000, '\0'));
-    fs::last_write_time(song, fs::last_write_time(f.stickA / "Contents" / "a.mp3"));
+    tearTheSongOnB(f);
 
     const QVariantMap second = copyOnce();
     expect(second.value("status").toString() == QStringLiteral("cloned") && second.value("filesRepaired").toInt() == 1,
            what + "the song cut short is copied again", second.value("message").toString().toStdString());
-    const auto bytesOf = [](const fs::path &file) {
-        std::ifstream in(file, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), {});
-    };
-    expect(bytesOf(song) == bytesOf(f.stickA / "Contents" / "a.mp3"), what + "and is whole");
+    expect(theSongOnBIsWhole(f), what + "and is whole");
 
     // Complete now: the next copy reads none of them, so it does not see this.
-    writeFile(song, std::string(300'000, '#'));
-    fs::last_write_time(song, fs::last_write_time(f.stickA / "Contents" / "a.mp3"));
+    tearTheSongOnB(f);
     const QVariantMap third = copyOnce();
     expect(third.value("status").toString() == QStringLiteral("cloned") && third.value("filesRepaired").toInt() == 0,
            what + "complete: the next one does not read every file");
     seabass::infrastructure::setFilesystemFlushForTests({});
+}
+
+// The computer goes off in the middle of a restore or a copy (#604): all that
+// is left of the run is what it noted before its first write.
+void aRunNeverHeardOfAgainIsDoubted(bool copy)
+{
+    const std::string what = std::string(copy ? "copy" : "restore") + ", the computer went off: ";
+    Fixture f;
+    listTheSticks({f.stickA, f.stickB});
+    const fs::path archive = backUpStickAToTheComputer(f);
+    writeFile(f.stickB / "Contents" / "a.mp3", std::string(200'000, 'b'));  // something to write
+    const fs::path notes = seabass::infrastructure::local::appDataDirectory() / "failed-flushes.json";
+    std::string left;
+    seabass::infrastructure::setFilesystemFlushForTests(
+        [&, prefix = seabass::pathToUtf8(f.stickB)](const std::string &path, std::error_code &) {
+            if (left.empty() && path.rfind(prefix, 0) == 0) {
+                left = bytesOf(notes);
+            }
+            return seabass::infrastructure::FilesystemFlush::Done;
+        });
+    const QString first = restoreOrCopyOntoB(f, archive, copy, false);
+    seabass::infrastructure::setFilesystemFlushForTests({});
+    expect(theSongOnBIsWhole(f), what + "the first run writes", first.toStdString());
+    expect(left.find("STICKA.zip") != std::string::npos, what + "noted while it writes, with the backup", left);
+    expect(bytesOf(notes).find("STICKA.zip") == std::string::npos, what + "and not once all is there");
+
+    tearTheSongOnB(f);
+    restoreOrCopyOntoB(f, archive, copy, false);
+    expect(!theSongOnBIsWhole(f), what + "without a note the next one does not read every file");
+
+    writeFile(notes, left);
+    const QString again = restoreOrCopyOntoB(f, archive, copy, false);
+    expect(theSongOnBIsWhole(f), what + "with it, the song cut short is written again", again.toStdString());
+    expect(bytesOf(notes).find("STICKA.zip") == std::string::npos, what + "and the note is gone");
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    EditSessionRegistry::setStickRootOfFolderForTesting({});
 }
 #endif
 
@@ -3736,6 +3800,8 @@ int main(int argc, char **argv)
         aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, false);
     }
     aPulledCopyStartedAgainIsWhole();
+    aRunNeverHeardOfAgainIsDoubted(true);
+    aRunNeverHeardOfAgainIsDoubted(false);
 #endif
     theDjSoftwareGuardWatchesDuringABackup();
     aRestoreChecksTheLibraryItWrote();

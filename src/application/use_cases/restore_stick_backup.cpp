@@ -3065,6 +3065,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         written.clear();
         flushedFiles = 0;
         unflushedBytes = 0;
+        summary.writesUnconfirmed = false;
         return {};
     };
 
@@ -3132,6 +3133,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             failures.targetWrite = true;
         }
     };
+    bool firstWriteTold = false;
     bool pulledTold = false;
     const auto tellPulled = [&] {
         if (options.onPulledWhileWriting && !std::exchange(pulledTold, true)) {
@@ -3141,6 +3143,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // `unconfirmed`: files written whose flush did not come back, so they are not told as complete.
     const auto driveGone = [&](std::size_t unconfirmed) {
         tellPulled();
+        summary.writesUnconfirmed = true;
         summary.status = RestoreSummary::Status::Failed;
         summary.driveRemoved = true;
         const std::size_t complete = summary.filesWritten - std::min(summary.filesWritten, unconfirmed);
@@ -3309,6 +3312,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 }
             }
         }
+        if (options.onFirstWrite && !std::exchange(firstWriteTold, true)) {
+            options.onFirstWrite();
+        }
+        summary.writesUnconfirmed = true;
         bool logsKeptAside = false;
         const auto placedIt = file.databaseMember && !replaceSidecars ? placedMains.find(file.setMainPath) : placedMains.end();
         const PlacedMain *placedMain = placedIt == placedMains.end() ? nullptr : &placedIt->second;
@@ -3401,6 +3408,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             if (infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), group, groupError, &closes)) {
                 flushedFiles = written.size();
                 unflushedBytes = 0;
+                summary.writesUnconfirmed = false;
                 wrote(bytesPassed);
                 reporter.tick(progress.filesDone);
                 report(RestoreProgress::Phase::Writing);

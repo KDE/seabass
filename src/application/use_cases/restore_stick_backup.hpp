@@ -128,6 +128,9 @@ struct RestoreOptions
     // Told as soon as a flush fails with the target still there, from the
     // thread of the restore.
     std::function<void()> onFlushFailed;
+    // Told once, right before the first file is written (#604): a run that is
+    // never heard of again, the computer off, can leave what a pull leaves.
+    std::function<void()> onFirstWrite;
     // Told once when the target goes while files are written to it: one of
     // them can be there with its size and time but not its content (#604).
     std::function<void()> onPulledWhileWriting;
@@ -360,6 +363,8 @@ struct RestoreSummary
     bool flushFailedEarlier = false;
     // Also after the stick was unplugged and plugged in again.
     bool flushFailedAgain = false;
+    // Files were written that the target did not confirm.
+    bool writesUnconfirmed = false;
     bool targetIsStick = false;
     // Ended before the restore touched the stick's library (refused,
     // locked, no room, cancelled or stopped while comparing): no file

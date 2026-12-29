@@ -398,7 +398,12 @@ int main()
         const auto has = [](const RestoreSummary &summary, const char *text) {
             return failedFlushSentence(summary).find(text) != std::string::npos;
         };
+        int writing = 0;
+        options.onFirstWrite = [&] {
+            ++writing;
+        };
         const RestoreSummary lost = RestoreStickBackup::execute(options);
+        assert(writing == 1 && lost.writesUnconfirmed && "told before anything is written (#604)");
         assert(told > 0 && lost.flushFailed && !lost.flushFailedAgain && has(lost, "Unplug it"));
         assert((lost.status == RestoreSummary::Status::Failed) == inTheMiddle);
         assert(!inTheMiddle || lost.message.find("Unplug it") != std::string::npos);
@@ -436,7 +441,9 @@ int main()
         options.earlierFailedFlush = EarlierFailedFlush{true, false};
         const RestoreSummary done = RestoreStickBackup::execute(options);
         assert(done.status == RestoreSummary::Status::Restored && done.filesRepaired == 1 && done.extrasRemoved == 1);
-        assert(failedFlushSentence(done).empty() && !fs::exists(leftover));
+        assert(failedFlushSentence(done).empty() && !fs::exists(leftover) && !done.writesUnconfirmed);
+        writing = 0;
+        assert(!RestoreStickBackup::execute(options).writesUnconfirmed && writing == 0 && "nothing to write: not told");
         assertSameTree(f.stick, f.target);
 
         // It fails again after that: another stick, not unplugging for ever.

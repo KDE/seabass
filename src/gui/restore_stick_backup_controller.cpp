@@ -940,18 +940,24 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         RestoreOptions run = options;
         run.readErrorsSeen = readErrorsNoted(stick);
         const FailedFlushStore flushes;
+        const QString backup = pathToQString(run.archivePath.lexically_normal());
         if (options.targetIsStick) {
-            run.earlierFailedFlush = flushes.find(flushKey);
-            run.onFlushFailed = [&flushes, &flushKey, &targetRoot] { flushes.noteFailed(flushKey, targetRoot); };
-            run.onPulledWhileWriting = [&flushes, &flushKey, &targetRoot] { flushes.notePulled(flushKey, targetRoot); };
+            run.earlierFailedFlush = flushes.find(flushKey, backup);
+            run.onFlushFailed = [&] { flushes.noteFailed(flushKey, targetRoot, backup); };
+            run.onFirstWrite = [&] { flushes.noteWriting(flushKey, targetRoot, backup); };
+            run.onPulledWhileWriting = [&] { flushes.notePulled(flushKey, targetRoot, backup); };
         }
         result->summary = RestoreStickBackup::execute(run);
-        if (recordEndingFor(result->summary).kind == RecordEnding::Kind::Complete && run.earlierFailedFlush) {
-            flushes.remove(flushKey);
+        // Also when a run stopped with everything it wrote on the stick, and
+        // none before it was in doubt.
+        if (options.targetIsStick
+            && (application::everyFileIsThere(result->summary)
+                || (!run.earlierFailedFlush && !result->summary.writesUnconfirmed))) {
+            flushes.noteSound(flushKey, backup);
         }
         // Files that differ after a run that was cut short say nothing of the
-        // stick (#604).
-        const bool wasCut = run.targetPartlyRestored || run.earlierFailedFlush;
+        // stick (#604); after a flush that failed they do.
+        const bool wasCut = run.earlierFailedFlush ? run.earlierFailedFlush->onlyPulled : run.targetPartlyRestored;
         if (result->summary.filesUnreadable > 0 || (result->summary.filesRepaired > 0 && !wasCut)
             || result->summary.filesFoundBadNotWritten > 0) {
             noteStickTrouble(stick, domain::StickTroubleNote::Event::ReadError);
