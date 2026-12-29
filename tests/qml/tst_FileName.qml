@@ -34,4 +34,39 @@ TestCase {
         compare(FileName.fileNameOf(row.path, row.windows), row.name);
         compare(FileName.folderOf(row.path, row.windows), row.folder);
     }
+
+    // Several copies' names (#606).
+    function test_ofSeveral_data() {
+        return [
+            {tag: "names that differ", windows: false, paths: ["/m/A/a.mp3", "/m/B/b.mp3"], names: ["a.mp3", "b.mp3"]},
+            {tag: "equal names", windows: false, paths: ["/m/Live/a.mp3", "/m/Studio/a.mp3"],
+             names: ["Live/a.mp3", "Studio/a.mp3"]},
+            {tag: "equal last folders", windows: false, paths: ["/m/One/CD 1/a.mp3", "/m/Two/CD 1/a.mp3"],
+             names: ["One/CD 1/a.mp3", "Two/CD 1/a.mp3"]},
+            {tag: "only two of three alike", windows: false, paths: ["/m/A/a.mp3", "/m/B/a.mp3", "/m/B/b.mp3"],
+             names: ["A/a.mp3", "B/a.mp3", "b.mp3"]},
+            {tag: "each as much as it needs", windows: false, paths: ["/m/One/CD/a.mp3", "/m/Two/CD/a.mp3", "/m/X/a.mp3"],
+             names: ["One/CD/a.mp3", "Two/CD/a.mp3", "X/a.mp3"]},
+            {tag: "another depth", windows: false, paths: ["/m/a.mp3", "/m/A/B/a.mp3"], names: ["m/a.mp3", "B/a.mp3"]},
+            {tag: "one folder ends the other", windows: false, paths: ["/A/a.mp3", "/m/A/a.mp3"],
+             names: ["/A/a.mp3", "m/A/a.mp3"]},
+            {tag: "a backslash in a name", windows: false, paths: ["/m/A\\a.mp3", "/m/B/a.mp3"],
+             names: ["A\\a.mp3", "a.mp3"]},
+            {tag: "windows", windows: true, paths: ["E:\\Live\\a.mp3", "E:\\Studio\\a.mp3"],
+             names: ["Live\\a.mp3", "Studio\\a.mp3"]},
+            {tag: "windows, equal last folders", windows: true, paths: ["E:\\One\\CD 1\\a.mp3", "E:/Two/CD 1/a.mp3"],
+             names: ["One\\CD 1\\a.mp3", "Two/CD 1/a.mp3"]},
+            {tag: "windows, two drives", windows: true, paths: ["D:\\a.mp3", "E:\\a.mp3"], names: ["D:\\a.mp3", "E:\\a.mp3"]},
+            {tag: "windows, one file in both slashes", windows: true, paths: ["E:\\A/a.mp3", "E:/A\\a.mp3", "E:/B/a.mp3"],
+             names: ["A/a.mp3", "A\\a.mp3", "B/a.mp3"]},
+            {tag: "windows, one file in other capitals", windows: true, paths: ["E:\\A\\a.mp3", "e:/a/A.mp3"],
+             names: ["a.mp3", "A.mp3"]},
+            {tag: "one without a path", windows: false, paths: ["", "/m/a.mp3"], names: ["", "a.mp3"]},
+            {tag: "none", windows: false, paths: [], names: []},
+        ];
+    }
+
+    function test_ofSeveral(row) {
+        compare(FileName.tellingNames(row.paths, row.windows), row.names);
+    }
 }

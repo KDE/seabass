@@ -72,11 +72,12 @@ Page {
     // so the choice is legible from the badge alone.
     function conflictDetail(tracks) {
         var lines = [];
+        // Copies often have the same file name: with the folder that tells
+        // them apart then.
+        var names = FileName.tellingNames(tracks.map(t => t.filePath ? t.filePath : ""), Qt.platform.os === "windows");
         for (var i = 0; i < tracks.length; i++) {
-            var t = tracks[i];
-            var label = t.filePath && t.filePath.length > 0
-                ? FileName.fileNameOf(t.filePath, Qt.platform.os === "windows") : ("Copy " + (i + 1));
-            lines.push(label + ": " + root.cueSummary(t));
+            var label = names[i].length > 0 ? names[i] : ("Copy " + (i + 1));
+            lines.push(label + ": " + root.cueSummary(tracks[i]));
         }
         return lines.join("\n");
     }
