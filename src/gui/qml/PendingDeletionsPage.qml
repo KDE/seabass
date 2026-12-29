@@ -56,9 +56,28 @@ Page {
     // What the rows of controls have to fit in (#616).
     readonly property real columnWidth: root.width - 2 * Theme.pageMargin
 
-    // Nothing can be ticked while a save writes, or while another page
-    // holds this library's staged edits.
-    readonly property bool canTick: !editHost.writing && !editHost.blockedByOtherPage
+    // Free Up Space was confirmed while an import copies its tracks to the
+    // stick, and runs once those are there: what was confirmed stays as it
+    // was, so nothing can be ticked until then (#650). The session takes
+    // that Save back should it change all the same (owedSaveTakenBack).
+    readonly property bool waitsForImport: {
+        const session = editHost.session;
+        return !!session && session.saveOwed === true
+            && (session.owedPart === "" || session.owedPart === editHost.feature);
+    }
+    property string takenBackText: ""
+    Connections {
+        target: editHost.session
+        ignoreUnknownSignals: true
+        function onOwedSaveTakenBack(said) { root.takenBackText = said; }
+        function onSaveFinished() { root.takenBackText = ""; }
+    }
+    onWaitsForImportChanged: if (root.waitsForImport) root.takenBackText = ""
+    onStagedCountChanged: if (root.stagedCount === 0) root.takenBackText = ""
+
+    // Nothing can be ticked while a save writes or is still to run, or while
+    // another page holds this library's staged edits.
+    readonly property bool canTick: !editHost.writing && !editHost.blockedByOtherPage && !root.waitsForImport
     // What a row says when a change staged on another page reads its file
     // when saved (#471): Free Up Space leaves it, and its box cannot be
     // ticked.
@@ -119,6 +138,7 @@ Page {
         objectName: "editHost"
         feature: "free-up-space"
         saveLabel: "Free Up Space"
+        saveHeld: root.waitsForImport
         anchors.fill: parent
         libraryId: typeof EditSessionRegistry !== "undefined"
             ? EditSessionRegistry.libraryIdForPath(root.currentPath()) : ""
@@ -214,8 +234,12 @@ Page {
             Label {
                 textFormat: Text.PlainText
                 objectName: "freeUpSpaceIntro"
-                text: "Tick what to remove, then press Free Up Space. Nothing is removed before that."
-                color: Theme.textMuted
+                text: root.waitsForImport
+                    ? "Waits until the import has copied its tracks. The ticks can't be changed until then. To take "
+                      + "this back, discard the changes with the button beside Free Up Space."
+                    : root.takenBackText.length > 0 ? root.takenBackText
+                    : "Tick what to remove, then press Free Up Space. Nothing is removed before that."
+                color: root.waitsForImport || root.takenBackText.length > 0 ? Theme.warnText : Theme.textMuted
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }

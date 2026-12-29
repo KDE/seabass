@@ -287,6 +287,51 @@ TestCase {
         tryCompare(list, "count", 0, 10000, "after Undo too, no deleted file is listed again");
     }
 
+    // Confirmed while an import copies its tracks to the stick, Free Up
+    // Space waits for that (#650): nothing can be ticked meanwhile, and the
+    // page says what it waits for. Changed all the same, the Save is taken
+    // back and has to be asked again.
+    function test_f_ticksStayWhileAnImportOwesTheSave() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-a.mp3", "Left Behind", "RB"));
+        verify(backupFixture.orphanFile(stick, "rekordbox", "Contents/orphan-b.mp3", "Left Behind Too", "RB"));
+        const page = makePage(stick);
+        const list = findChild(page, "pendingListView");
+        tryCompare(list, "count", 2, 10000);
+        verify(page.cleanupController.setPendingDeletionIncluded(0, true), "one file is ticked");
+        const intro = findChild(page, "freeUpSpaceIntro");
+        const session = sessionOf(page);
+        verify(stickFixture.holdSavesForQuit(stick), "an import holds the stick");
+
+        const button = findChild(page, "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000);
+        mouseClick(button);
+        const confirm = findChild(page, "saveConfirmDialog");
+        tryVerify(() => confirm.opened, 5000);
+        mouseClick(findChild(confirm, "confirmSaveButton"));
+        tryVerify(() => session.saveOwed === true, 5000, "the Save is owed");
+        verify(intro.text.indexOf("Waits until the import has copied its tracks.") === 0, intro.text);
+        const otherBox = findChild(list.itemAtIndex(1), "includeTick");
+        compare(otherBox.enabled, false, "no other file can be ticked");
+        compare(findChild(page, "selectAllButton").enabled, false, "nor all");
+        compare(findChild(page, "selectNoneButton").enabled, false, "nor none");
+        compare(button.enabled, false, "and it is not pressed twice");
+
+        verify(page.cleanupController.setPendingDeletionIncluded(1, true), "ticked past the page");
+        compare(session.saveOwed, false, "the Save is taken back");
+        verify(intro.text.indexOf("What is ticked changed after you confirmed it, so nothing was removed.") === 0, intro.text);
+        compare(otherBox.enabled, true, "the ticks can be changed again");
+
+        // The import ends: nothing goes until it is asked again.
+        stickFixture.dropHeldSave(stick, "");
+        wait(200);
+        verify(stickFixture.fileExists(stick + "/Contents/orphan-a.mp3")
+               && stickFixture.fileExists(stick + "/Contents/orphan-b.mp3"), "nothing is removed");
+        const result = saveFromThePage(page);
+        compare(result.summary.error, "", JSON.stringify(result.summary));
+        compare(result.summary.written, 2);
+    }
+
     // With no room for the undo copy the question says so before the click,
     // once, and nothing of it when there is room or nobody can tell (#471).
     function test_f_saysBeforehandThatThereIsNoUndoCopy() {

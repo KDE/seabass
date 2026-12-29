@@ -1819,6 +1819,53 @@ void freeUpPartThroughHeldSave()
     same(before, stick.contents(), name + ": and not written");
 }
 
+// Free Up Space's Save is owed while an import copies ahead, and what is
+// ticked changes meanwhile (#650): the yes was for what was ticked then, so
+// that Save is taken back, without a file going. Another page's Save owed
+// with it still runs, for that page's part alone.
+void ticksAfterAnOwedSaveTakeItBack()
+{
+    const std::string name = "free-up-ticked-while-owed";
+    Stick stick(name);
+    const Orphans one{orphan(stick, "one.mp3")};
+    const Orphans both{one.front(), orphan(stick, "two.mp3")};
+    Editing editing(stick, name);
+    LibraryEditSession *session = editing.session;
+    auto edit = rating(stick);
+    const QString ratingOwner = edit->owner();
+    check(session->stage(std::move(edit)), name + ": the rating is staged");
+    check(session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), one)), name + ": one file is ticked");
+    QStringList said;
+    QObject::connect(session, &LibraryEditSession::owedSaveTakenBack, session, [&said](const QString &text) { said << text; });
+    session->setSaveHandledBy([] {});
+    check(startPart(editing, FreeUpSpaceOwner) && session->saveOwed(), name + ": its Save is owed");
+    check(session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), both)), name + ": another file is ticked");
+    check(!session->saveOwed() && session->owedSaveDropped().contains(QStringLiteral("Press Free Up Space again")),
+          name + ": the Save is taken back: " + session->owedSaveDropped().toStdString());
+    check(said.size() == 1 && said.front().contains(QStringLiteral("nothing was removed")), name + ": and it is said");
+
+    // Asked again, and the other page's Save pressed as well.
+    check(startPart(editing, FreeUpSpaceOwner) && startPart(editing, ratingOwner), name + ": both Saves are pressed");
+    check(session->saveOwed() && session->owedPart().isEmpty() && said.size() == 1, name + ": owed for everything");
+    check(session->stage(std::make_unique<DeletePendingFilesChange>(stick.pioneerQ(), one)), name + ": one is unticked");
+    check(session->saveOwed() && session->owedPart() == ratingOwner && said.size() == 2,
+          name + ": the other page's Save alone is still owed");
+    session->setSaveHandledBy({});
+    session->saveInBackground(session->owedPart());
+    const std::string error = editing.ended();
+    check(error.empty() && isThere(both.front()) && isThere(both.back()), name + ": it saves, and no file goes: " + error);
+    check(session->pendingCountOf(FreeUpSpaceOwner) == 1 && session->pendingCount() == 1,
+          name + ": Free Up Space's part waits for its own Save");
+
+    // Unticked altogether: taken back, with nothing to say.
+    session->setSaveHandledBy([] {});
+    check(startPart(editing, FreeUpSpaceOwner) && session->saveOwed(), name + ": owed once more");
+    session->unstage(DeletePendingFilesChange::changeId());
+    check(!session->saveOwed() && session->owedSaveDropped().isEmpty() && said.size() == 3 && said.back().isEmpty(),
+          name + ": with nothing ticked nothing is owed");
+    session->setSaveHandledBy({});
+}
+
 // A save naming no part while a Save is owed for one (Undo Last Save, Save on
 // quit, before the import runs the owed Save) is a save of everything, not
 // of the owed part (#471).
@@ -2864,6 +2911,7 @@ int main(int argc, char **argv)
              {"other-discard-waiting", [] { freeUpDiscardWhileWaiting(false); }},
              {"part-not-kept", partNotKeptPastABusySave},
              {"free-up-held-save", freeUpPartThroughHeldSave},
+             {"free-up-ticked-while-owed", ticksAfterAnOwedSaveTakeItBack},
              {"unnamed-save-owed", unnamedSaveDuringOwed},
              {"part-discard-signal", partDiscardTellsItsOwnPage},
              {"carry-on-part", carryOnSavesThePart},

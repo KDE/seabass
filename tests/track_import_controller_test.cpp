@@ -8145,6 +8145,42 @@ int main(int argc, char **argv)
                 assert(appliedOnce(imports) && session->pendingCount() == 0);
                 assert(onStickNamed("edgefree one.wav") && onStickNamed("edgefree two.wav"));
             }
+
+            // (h) What Free Up Space removes changes after its Save was
+            //     pressed, during the flush and while the import waits for
+            //     the answer (#650): that Save is taken back, no file goes,
+            //     and the import waits on as if it had not been pressed.
+            for (const bool flushing : {true, false}) {
+                const std::string folder = flushing ? "tickflush" : "tickwait";
+                const auto mark = static_cast<std::int16_t>(flushing ? 1254 : 1257);
+                if (flushing) {
+                    offerHeldInFlush(folder, mark);
+                } else {
+                    offerWithDuplicate(folder, mark);
+                }
+                const fs::path first = tickFreeUp();
+                const std::set<QString> imports = importIds();
+                applied.clear();
+                session->save(FreeUpSpaceOwner);
+                assert(session->saveOwed());
+                const fs::path second = tickFreeUp();
+                assert(!session->saveOwed() && !controller.aheadSaveAsked());
+                flushHeld->store(false);
+                assert(waitUntil([&] {
+                    return controller.aheadAwaitingAnswer() || !finished.isEmpty();
+                }));
+                pause();
+                std::cout << "  33j2 (h) " << folder << ": awaiting " << controller.aheadAwaitingAnswer() << ", saves "
+                          << finished.size() << "\n";
+                assert(finished.isEmpty() && !session->writing() && controller.aheadAwaitingAnswer());
+                assert(fs::exists(first) && fs::exists(second) && importIds() == imports);
+                controller.resultClosed();
+                ended();
+                assert(appliedOnce(imports) && fs::exists(first) && fs::exists(second));
+                assert(session->pendingCount() == session->pendingCountOf(FreeUpSpaceOwner)
+                       && session->pendingCount() == 1);
+                session->discard();
+            }
             QObject::disconnect(countApplied);
             finished.clear();
             std::cout << "case 33j2 (Free Up Space beside an import waiting for the answer: whose Save runs) OK\n";

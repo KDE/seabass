@@ -840,6 +840,16 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                     emit pendingChanged();
                 }
             });
+            // Free Up Space's Save, taken here, was taken back (#650): the
+            // import goes on as if it had not been pressed.
+            connect(m_session, &LibraryEditSession::owedSaveTakenBack, this, [this]() {
+                if (m_session && !m_session->saveOwed()) {
+                    m_aheadSaveAsked = false;
+                    m_aheadAnsweringPress = false;
+                    m_aheadSaveOwed = false;
+                    emit aheadChanged();
+                }
+            });
             connect(m_session, &LibraryEditSession::aboutToSave, this, [this]() {
                 m_saveMetAheadEnding = m_aheadEnding > 0;
             });
@@ -2911,7 +2921,8 @@ void TrackImportController::holdSaves(bool on)
             QMetaObject::invokeMethod(
                 self.data(),
                 [self]() {
-                    if (self) {
+                    // Not when that Save was taken back meanwhile (#650).
+                    if (self && self->m_aheadSaveAsked) {
                         self->saveAwaited();
                     }
                 },

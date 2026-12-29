@@ -904,6 +904,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     place(m_changes, std::move(change));
     updateOwner();
     emit pendingChanged();
+    checkOwedFreeUp();
     if (!wasDirty) {
         emit stateChanged();
         m_registry->sessionStateChanged();
@@ -961,6 +962,7 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
     place(m_changes, std::move(changes));
     updateOwner();
     emit pendingChanged();
+    checkOwedFreeUp();
     if (!wasDirty) {
         emit stateChanged();
         m_registry->sessionStateChanged();
@@ -1016,6 +1018,7 @@ bool LibraryEditSession::replaceAll(const QString &owner, std::vector<std::uniqu
     }
     updateOwner();
     emit pendingChanged();
+    checkOwedFreeUp();
     if (dirty() != wasDirty) {
         emit stateChanged();
         m_registry->sessionStateChanged();
@@ -1038,6 +1041,7 @@ void LibraryEditSession::unstageAll(const QStringList &changeIds)
     m_changes.erase(it, m_changes.end());
     updateOwner();
     emit pendingChanged();
+    checkOwedFreeUp();
     if (m_changes.empty()) {
         emit stateChanged();
         m_registry->sessionStateChanged();
@@ -1057,6 +1061,7 @@ void LibraryEditSession::unstage(const QString &changeId)
     m_changes.erase(it, m_changes.end());
     updateOwner();
     emit pendingChanged();
+    checkOwedFreeUp();
     if (m_changes.empty()) {
         emit stateChanged();
         m_registry->sessionStateChanged();
@@ -1318,8 +1323,16 @@ void LibraryEditSession::save(const QString &requested)
         // Owed until the handler's caller saves or says it will not, for
         // the part pressed (#471); a second page's Save pressed meanwhile
         // makes it a save of everything.
-        m_owedPart = m_saveOwed && m_owedPart != requested ? QString() : requested;
+        const QString part = m_saveOwed && m_owedPart != requested ? QString() : requested;
+        const bool partMoved = m_saveOwed && m_owedPart != part;
+        m_owedPart = part;
+        const auto freeUp = freeUpChanges();
+        m_owedFreeUp.assign(freeUp.begin(), freeUp.end());
         setSaveOwed(true);
+        if (partMoved) {
+            emit stateChanged();
+            m_registry->sessionStateChanged();
+        }
         // A copy of it: the handler may unset itself.
         const std::function<void()> handler = m_saveHandledBy;
         handler();
@@ -1343,7 +1356,7 @@ void LibraryEditSession::save(const QString &requested)
         return;
     }
     const auto refuse = [this, undoing, inPart](const QString &error) {
-        m_saveOwed = false;
+        const bool wasOwed = std::exchange(m_saveOwed, false);
         m_owedSaveDropped.clear();
         m_savingPart.clear();
         int units = 0;
@@ -1374,6 +1387,11 @@ void LibraryEditSession::save(const QString &requested)
         }
         m_heldStickLocks.reset();
         emit saveFinished(m_lastSummary);
+        // After it: Save All goes on by the save's end.
+        if (wasOwed) {
+            emit stateChanged();
+            m_registry->sessionStateChanged();
+        }
         if (undoing) {
             releaseLockIfUnneeded();
         }
@@ -3605,6 +3623,45 @@ void LibraryEditSession::setSaveOwed(bool owed, const QString &droppedBecause)
     m_owedSaveDropped = owed ? QString() : droppedBecause;
     emit stateChanged();
     m_registry->sessionStateChanged();
+}
+
+std::vector<std::shared_ptr<PendingChange>> LibraryEditSession::freeUpChanges() const
+{
+    std::vector<std::shared_ptr<PendingChange>> out;
+    std::copy_if(m_changes.begin(), m_changes.end(), std::back_inserter(out),
+                 [](const auto &change) { return change->owner() == FreeUpSpaceOwner; });
+    return out;
+}
+
+void LibraryEditSession::checkOwedFreeUp()
+{
+    if (!m_saveOwed || m_writing || (!m_owedPart.isEmpty() && m_owedPart != FreeUpSpaceOwner)) {
+        return;
+    }
+    const auto now = freeUpChanges();
+    if (std::equal(now.begin(), now.end(), m_owedFreeUp.begin(), m_owedFreeUp.end(),
+                   [](const auto &change, const auto &asked) { return asked.lock() == change; })) {
+        return;
+    }
+    m_owedFreeUp.clear();
+    const auto other = m_owedPart.isEmpty()
+        ? std::find_if(m_changes.begin(), m_changes.end(),
+                       [](const auto &change) { return change->owner() != FreeUpSpaceOwner; })
+        : m_changes.end();
+    if (other != m_changes.end()) {
+        // The other page's Save, or Save on quit's, still runs, without it.
+        m_owedPart = (*other)->owner();
+        emit stateChanged();
+        m_registry->sessionStateChanged();
+    } else {
+        setSaveOwed(false, now.empty() ? QString()
+                                       : QStringLiteral("what Free Up Space removes changed after you confirmed it. Press "
+                                                        "Free Up Space again"));
+    }
+    emit owedSaveTakenBack(now.empty() ? QString()
+                                       : QStringLiteral("What is ticked changed after you confirmed it, so nothing was "
+                                                        "removed. Press Free Up Space again to remove what is ticked "
+                                                        "now."));
 }
 
 void LibraryEditSession::markDiscardedAfterWrite(QVariantMap &summary) const

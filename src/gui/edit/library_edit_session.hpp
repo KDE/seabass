@@ -76,6 +76,9 @@ class LibraryEditSession : public QObject
     // there (#387), and says what it is while the window is closed on it.
     Q_PROPERTY(QString backgroundTag READ backgroundTag WRITE setBackgroundTag)
     Q_PROPERTY(bool lockHeld READ lockHeld NOTIFY stateChanged)
+    // A Save pressed that runs later, and the part it was pressed for.
+    Q_PROPERTY(bool saveOwed READ saveOwed NOTIFY stateChanged)
+    Q_PROPERTY(QString owedPart READ owedPart NOTIFY stateChanged)
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY pendingChanged)
     Q_PROPERTY(QStringList pendingDescriptions READ pendingDescriptions NOTIFY pendingChanged)
     // How many playlists the staged changes edit, when every one of them
@@ -397,7 +400,8 @@ public:
     // window's Save on quit waits for it. Set by save() when the handler
     // takes it; ends when a save of this session starts writing or is
     // refused, or when the handler's caller says it will not save
-    // (setSaveOwed(false, why), why saying so on screen).
+    // (setSaveOwed(false, why), why saying so on screen). Also when Free Up
+    // Space's part changes meanwhile (owedSaveTakenBack()).
     bool saveOwed() const { return m_saveOwed; }
     // The part the owed Save was pressed for, "" for everything (two
     // pages' Saves pressed, or one that named none): the handler's caller
@@ -461,6 +465,12 @@ signals:
     // save() was called: emitted first, before anything is read or
     // refused, so a page can stage an edit it still has open in a field.
     void aboutToSave();
+    // What Free Up Space removes was changed while its Save was owed: the
+    // yes was for what was ticked then, and nothing brings those files back
+    // (#650), so that Save is taken back and has to be asked again. Another
+    // page's Save owed with it stays owed, for that page's part. `said` is
+    // for the page to show, "" when nothing of it is staged any more.
+    void owedSaveTakenBack(const QString &said);
     // A change is fully on the stick; controllers update their models.
     void changeApplied(const QString &changeId);
     void saveFinished(const QVariantMap &summary);
@@ -714,6 +724,11 @@ private:
     QString m_savingPart;
     // The part of the Save a handler took (setSaveHandledBy), owedPart().
     QString m_owedPart;
+    // Free Up Space's changes as they were when that Save was pressed.
+    std::vector<std::weak_ptr<PendingChange>> m_owedFreeUp;
+    std::vector<std::shared_ptr<PendingChange>> freeUpChanges() const;
+    // After every change of what is staged: see owedSaveTakenBack().
+    void checkOwedFreeUp();
     // discardPart() chose while the save of that part waited for its stick:
     // the part that goes once the save has stopped (as m_discardAfterWrite).
     QString m_discardPartAfterWrite;
