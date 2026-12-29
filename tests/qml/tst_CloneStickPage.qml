@@ -266,6 +266,15 @@ TestCase {
         compare(page.controller.calls.indexOf("cancel") >= 0, true);
     }
 
+    // Why it reads for so long, only while it does (#604).
+    function test_comparingAfterACutSaysWhy() {
+        for (const cut of [true, false]) {
+            const page = makePage({busy: true, cloning: true, stage: "restore", phase: "comparing", comparesAfterACut: cut});
+            const text = findChild(page, "cloneStickWarning").text;
+            compare(text.indexOf("did not finish, so every file already there is compared") > 0, cut);
+        }
+    }
+
     function test_resultFrameShowsAfterARunAndStartOverClears() {
         var page = makePage({result: {status: "cloned", message: "", backupStatus: "complete", backupSkipped: false,
                                       backupBytesRead: 1024 * 1024, restoreStarted: true, filesWritten: 14, filesUnchanged: 0,

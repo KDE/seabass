@@ -87,6 +87,30 @@ int main(int argc, char **argv)
     store.remove(a);
     check(state(store, a) == Is::Unknown, "removed");
 
+    // Pulled while a restore or a copy wrote (#604): as unplugged after a
+    // failed flush, but no failure of its own.
+    const auto onlyPulled = [&store](const QString &key) { const auto flush = store.find(key); return flush && flush->onlyPulled; };
+    store.notePulled(a, placeA);
+    store.stickGone(placeA);
+    store.notePulled(a, placeA);
+    check(state(store, a) == Is::Unplugged && onlyPulled(a), "pulled, twice");
+    check(FailedFlushStore(path).find(a)->onlyPulled, "Seabass started again: it is known");
+    store.noteFailed(a, placeA);
+    check(state(store, a) == Is::Standing && !onlyPulled(a), "a flush that fails after that is the first");
+    store.notePulled(a, placeA);
+    check(state(store, a) == Is::Unplugged && !onlyPulled(a), "pulled after a failed flush: that one is remembered");
+    store.noteFailed(a, placeA);
+    check(state(store, a) == Is::StandingAgain, "and the next one is the second");
+    store.sticksAtStart({{placeA, FailedFlushStore::keyFor({}, placeA)}});
+    check(state(store, a) == Is::StandingAgain, "at the start, a stick there whose identity cannot be read: it stands");
+    store.sticksAtStart({});
+    check(state(store, a) == Is::Unplugged, "nothing there: unplugged");
+    store.remove(a);
+    store.notePulled(nameless, placeB);
+    store.stickGone(placeB);
+    check(state(store, nameless) == Is::Unplugged, "a stick without an identity, pulled: what is there next is compared");
+    store.remove(nameless);
+
     // A folder in the way: the file can be neither read nor written.
     QFile::remove(path);
     fs::create_directories(scratch / "sub" / "failed-flushes.json" / "in the way");

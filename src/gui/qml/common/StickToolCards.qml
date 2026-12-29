@@ -401,7 +401,7 @@ Item {
     // is read of the stick until it is unplugged says nothing about it.
     readonly property string notAllTakenText: root.unfinishedRestore.notAllTaken !== true ? ""
         : root.unfinishedRestore.notAllTakenAgain === true
-          ? "This USB Stick again did not take everything written to it. It is probably failing: use another one"
+          ? "This USB Stick again did not take everything written to it. It may be failing: use another one"
           : "This USB Stick did not take everything written to it. Unplug it and plug it in again"
     function jobReason(action) {
         const reg = root.editRegistry;

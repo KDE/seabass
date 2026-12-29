@@ -1320,6 +1320,9 @@ Page {
             Layout.fillWidth: true
             visible: root.restoring
             text: "Do not remove the drive until this finishes."
+                + (root.controller.comparesAfterACut === true
+                   ? " The last restore or copy onto it did not finish, so every file already there is compared with the "
+                     + "backup first. That can take a while, and is only done until a restore is complete." : "")
         }
 
         // Progress while restoring: same shape as StickBackupPage's

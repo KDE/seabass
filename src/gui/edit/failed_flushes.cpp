@@ -89,6 +89,7 @@ FailedFlushStore::Notes FailedFlushStore::read() const
         note.mountPoint = o.value(QStringLiteral("mountPoint")).toString();
         note.flush.unplugged = o.value(QStringLiteral("unplugged")).toBool();
         note.flush.again = o.value(QStringLiteral("again")).toBool();
+        note.flush.onlyPulled = o.value(QStringLiteral("onlyPulled")).toBool();
         if (const QString key = o.value(QStringLiteral("stick")).toString(); !key.isEmpty()) {
             notes.insert(key, note);
         }
@@ -120,7 +121,8 @@ void FailedFlushStore::update(const std::function<bool(Notes &)> &change) const
             list.append(QJsonObject{{QStringLiteral("stick"), it.key()},
                                     {QStringLiteral("mountPoint"), it->mountPoint},
                                     {QStringLiteral("unplugged"), it->flush.unplugged},
-                                    {QStringLiteral("again"), it->flush.again}});
+                                    {QStringLiteral("again"), it->flush.again},
+                                    {QStringLiteral("onlyPulled"), it->flush.onlyPulled}});
         }
         const QByteArray text = QJsonDocument(QJsonObject{{QStringLiteral("sticks"), list}}).toJson();
         QSaveFile file(m_path);
@@ -150,8 +152,21 @@ void FailedFlushStore::noteFailed(const QString &key, const QString &mountPoint)
     update([&](Notes &notes) {
         Note &note = notes[key];
         note.mountPoint = mountPoint;
-        note.flush.again = note.flush.again || note.flush.unplugged;
+        note.flush.again = note.flush.again || (note.flush.unplugged && !note.flush.onlyPulled);
         note.flush.unplugged = false;
+        note.flush.onlyPulled = false;
+        return true;
+    });
+}
+
+void FailedFlushStore::notePulled(const QString &key, const QString &mountPoint) const
+{
+    update([&](Notes &notes) {
+        const bool known = notes.contains(key);
+        Note &note = notes[key];
+        note.mountPoint = mountPoint;
+        note.flush.onlyPulled = !known || note.flush.onlyPulled;
+        note.flush.unplugged = true;
         return true;
     });
 }
@@ -191,7 +206,9 @@ void FailedFlushStore::sticksAtStart(const QMap<QString, QString> &keyByMountPoi
 {
     update([&](Notes &notes) {
         return noteUnplugged(notes, [&](const QString &key, const Note &note) {
-            return keyByMountPoint.value(note.mountPoint) != key;
+            const QString now = keyByMountPoint.value(note.mountPoint);
+            const bool cannotTell = now.startsWith(PlaceKey) && !key.startsWith(PlaceKey);
+            return now != key && !cannotTell;
         });
     });
 }

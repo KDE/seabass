@@ -892,6 +892,17 @@ TestCase {
                   "a short dialog has no scroll bar");
     }
 
+    // Why it reads for so long, only while it does (#604).
+    function test_comparingAfterACutSaysWhy() {
+        for (const cut of [true, false]) {
+            const page = makePage([makeDisk({})], {busy: true, restoring: true, phase: "comparing", filesDone: 3, filesTotal: 14,
+                bytesDone: 1024, bytesTotal: 4096, comparesAfterACut: cut});
+            const text = findChild(findChild(page, "restoreOverlay"), "restoreStickWarning").text;
+            verify(text.startsWith("Do not remove the drive until this finishes."), text);
+            compare(text.indexOf("did not finish, so every file already there is compared") > 0, cut);
+        }
+    }
+
     // Cancel is under the warning not to remove the drive, and both are
     // inside the card, with everything the progress can say.
     function test_cancelIsUnderTheWarning_data() {

@@ -60,6 +60,9 @@ class CloneStickController : public QObject
     // analyzing / writing / removing / checking).
     Q_PROPERTY(QString stage READ stage NOTIFY progressChanged)
     Q_PROPERTY(QString phase READ phase NOTIFY progressChanged)
+    // The files that look unchanged are all read, because an earlier restore or
+    // copy onto this drive was cut short (#604).
+    Q_PROPERTY(bool comparesAfterACut READ comparesAfterACut NOTIFY progressChanged)
     Q_PROPERTY(qlonglong filesDone READ filesDone NOTIFY progressChanged)
     Q_PROPERTY(qlonglong filesTotal READ filesTotal NOTIFY progressChanged)
     Q_PROPERTY(qlonglong bytesDone READ bytesDone NOTIFY progressChanged)
@@ -105,6 +108,7 @@ public:
     bool cloning() const { return m_cloning; }
     QString stage() const { return m_stage; }
     QString phase() const { return m_phase; }
+    bool comparesAfterACut() const { return m_comparesAfterACut; }
     qlonglong filesDone() const { return m_filesDone; }
     qlonglong filesTotal() const { return m_filesTotal; }
     qlonglong bytesDone() const { return m_bytesDone; }
@@ -213,6 +217,7 @@ private:
     bool m_cloning = false;
     QString m_stage;
     QString m_phase;
+    bool m_comparesAfterACut = false;
     qlonglong m_filesDone = 0;
     qlonglong m_filesTotal = 0;
     qlonglong m_bytesDone = 0;

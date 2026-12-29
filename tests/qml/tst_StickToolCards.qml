@@ -558,7 +558,7 @@ TestCase {
     // be restored again at once.
     function test_cardsSayAStickDidNotTakeEverything_data() {
         return [{tag: "first", again: false, says: "This USB Stick did not take everything written to it. Unplug it and plug it in again"},
-                {tag: "again", again: true, says: "This USB Stick again did not take everything written to it. It is probably failing: use another one"}];
+                {tag: "again", again: true, says: "This USB Stick again did not take everything written to it. It may be failing: use another one"}];
     }
     function test_cardsSayAStickDidNotTakeEverything(data) {
         const registry = createTemporaryObject(unfinishedRegistryComponent, testCase);

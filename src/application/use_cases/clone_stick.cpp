@@ -59,6 +59,7 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.exact = options.exact;
     restore.earlierFailedFlush = options.earlierFailedFlush;
     restore.onFlushFailed = options.onFlushFailed;
+    restore.onPulledWhileWriting = options.onPulledWhileWriting;
     restore.cancel = options.cancel;
     restore.libraryCheck = options.libraryCheck;
     restore.targetLabel = options.targetLabel;

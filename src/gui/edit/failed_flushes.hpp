@@ -15,7 +15,8 @@
 namespace seabass::gui
 {
 
-// The sticks a restore or a clone wrote to whose flush failed (#532), kept
+// The sticks a restore or a clone wrote to whose flush failed (#532), or that
+// were pulled while it wrote (#604, noted as unplugged already), kept
 // on this computer: its memory, in which the lost files still read well,
 // outlives a restart of Seabass. A note stands until the stick is seen gone
 // (or is not there as Seabass starts), is kept after that so that a second
@@ -37,11 +38,15 @@ public:
 
     std::optional<application::EarlierFailedFlush> find(const QString &key) const;
     void noteFailed(const QString &key, const QString &mountPoint) const;
+    // The stick was pulled while files were written to it. Also without an
+    // identity: whatever stick is at that place next is compared once.
+    void notePulled(const QString &key, const QString &mountPoint) const;
     void remove(const QString &key) const;
     // The stick at `mountPoint` is gone.
     void stickGone(const QString &mountPoint) const;
     // As Seabass starts: the key of the stick at each place. A note about
-    // any other is of a stick that was unplugged meanwhile.
+    // any other is of a stick that was unplugged meanwhile; not where a stick
+    // is whose identity could not be read: it can be the same one.
     void sticksAtStart(const QMap<QString, QString> &keyByMountPoint) const;
 
     // Called after every change, from the thread that made it.

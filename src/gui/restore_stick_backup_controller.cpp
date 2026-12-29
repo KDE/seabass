@@ -613,6 +613,7 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     const QString phase = phaseName(progress.phase);
     const bool phaseChanged = phase != m_phase;
     m_phase = phase;
+    m_comparesAfterACut = progress.phase == RestoreProgress::Phase::Comparing && progress.afterACut;
     m_filesDone = static_cast<qlonglong>(progress.filesDone);
     m_filesTotal = static_cast<qlonglong>(progress.filesTotal);
     m_bytesDone = static_cast<qlonglong>(progress.bytesDone);
@@ -852,6 +853,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     m_restoring = true;
     emit busyChanged();
     m_phase.clear();
+    m_comparesAfterACut = false;
     m_filesDone = m_filesTotal = m_bytesDone = m_bytesTotal = 0;
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
@@ -941,12 +943,16 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         if (options.targetIsStick) {
             run.earlierFailedFlush = flushes.find(flushKey);
             run.onFlushFailed = [&flushes, &flushKey, &targetRoot] { flushes.noteFailed(flushKey, targetRoot); };
+            run.onPulledWhileWriting = [&flushes, &flushKey, &targetRoot] { flushes.notePulled(flushKey, targetRoot); };
         }
         result->summary = RestoreStickBackup::execute(run);
         if (recordEndingFor(result->summary).kind == RecordEnding::Kind::Complete && run.earlierFailedFlush) {
             flushes.remove(flushKey);
         }
-        if (result->summary.filesUnreadable > 0 || result->summary.filesRepaired > 0
+        // Files that differ after a run that was cut short say nothing of the
+        // stick (#604).
+        const bool wasCut = run.targetPartlyRestored || run.earlierFailedFlush;
+        if (result->summary.filesUnreadable > 0 || (result->summary.filesRepaired > 0 && !wasCut)
             || result->summary.filesFoundBadNotWritten > 0) {
             noteStickTrouble(stick, domain::StickTroubleNote::Event::ReadError);
         }
@@ -1315,22 +1321,16 @@ RestoreStickBackupController::recordEndingFor(const RestoreSummary &s)
     if (s.stickUntouched) {
         return {RecordEnding::Kind::NothingWritten, 0};
     }
-    // Every file of the backup on the stick: problems of another kind (a
-    // finding of the library check, a file the backup holds only in part,
-    // one it refuses to place) do not make it half restored, and restoring
-    // again would not change them.
-    const bool everyFileThere = s.writeErrors.empty() && !s.archiveReadFailed && s.databasesNotConfirmed == 0
-                                && !s.flushFailedEarlier;
     switch (s.status) {
     case RestoreSummary::Status::Restored:
         return {RecordEnding::Kind::Complete, 0};
     case RestoreSummary::Status::RestoredWithProblems:
-        return everyFileThere ? RecordEnding{RecordEnding::Kind::Complete, 0}
-                              : RecordEnding{RecordEnding::Kind::EndedWithProblems,
-                                             // Of a flush that failed nobody knows how many files it lost.
-                                             s.flushFailed || s.flushFailedEarlier
-                                                 ? 0
-                                                 : static_cast<qint64>(s.writeErrors.size() + s.databasesNotConfirmed)};
+        if (application::everyFileIsThere(s)) {
+            return {RecordEnding::Kind::Complete, 0};
+        }
+        // Of a flush that failed nobody knows how many files it lost.
+        return {RecordEnding::Kind::EndedWithProblems,
+                s.flushFailed || s.flushFailedEarlier ? 0 : static_cast<qint64>(s.writeErrors.size() + s.databasesNotConfirmed)};
     case RestoreSummary::Status::Cancelled:
     case RestoreSummary::Status::Failed:
         break;

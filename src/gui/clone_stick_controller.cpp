@@ -303,6 +303,7 @@ void CloneStickController::resetProgress()
 {
     m_stage.clear();
     m_phase.clear();
+    m_comparesAfterACut = false;
     m_filesDone = m_filesTotal = m_bytesDone = m_bytesTotal = 0;
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
@@ -336,6 +337,8 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     qlonglong moved = 0;
     qlonglong left = 0;
     bool phaseChanged = false;
+    m_comparesAfterACut = progress.stage == CloneProgress::Stage::Restore
+        && progress.restore.phase == RestoreProgress::Phase::Comparing && progress.restore.afterACut;
     if (progress.stage == CloneProgress::Stage::Backup) {
         const BackupProgress &b = progress.backup;
         m_phase = backupPhaseName(b.phase);
@@ -357,7 +360,8 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
         m_bytesDone = static_cast<qlonglong>(r.bytesDone);
         m_bytesTotal = static_cast<qlonglong>(r.bytesTotal);
         m_currentFile = QString::fromStdString(r.currentFile);
-        determinate = r.phase == RestoreProgress::Phase::Comparing || r.phase == RestoreProgress::Phase::Writing;
+        // Comparing with files to write after it: what is left is not known.
+        determinate = (r.phase == RestoreProgress::Phase::Comparing || r.phase == RestoreProgress::Phase::Writing) && r.bytesLeft.has_value();
         moved = static_cast<qlonglong>(r.bytesMoved);
         left = static_cast<qlonglong>(r.bytesLeft.value_or(0));
     }
@@ -367,6 +371,7 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     if (phaseChanged) {
         // Reading the target says nothing about how fast it is written.
         m_estimate.restart(now, moved, m_filesDone);
+        m_estimate.setBytesBefore(m_bytesDone - moved);
     }
     if (determinate) {
         const bool writing = progress.stage == CloneProgress::Stage::Backup || progress.restore.phase == RestoreProgress::Phase::Writing;
@@ -519,6 +524,7 @@ void CloneStickController::start(bool exact)
     const QString flushKey = FailedFlushStore::keyFor(m_targetIdAtRead, m_targetRoot);
     options.earlierFailedFlush = FailedFlushStore().find(flushKey);
     options.onFlushFailed = [flushKey, place = m_targetRoot] { FailedFlushStore().noteFailed(flushKey, place); };
+    options.onPulledWhileWriting = [flushKey, place = m_targetRoot] { FailedFlushStore().notePulled(flushKey, place); };
     QPointer<CloneStickController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();
     options.onProgress = [self, lastPost](const CloneProgress &progress) {
@@ -640,10 +646,12 @@ void CloneStickController::onRunFinished()
         }
         // The target now holds the whole source: a restore that did not
         // finish on it is nothing left to finish (#232).
-        if (result->refusal.isEmpty() && status == Status::Cloned) {
-            if (!m_targetIdAtRead.isEmpty()) {
-                UnfinishedRestoreStore().remove(m_targetIdAtRead);
-            }
+        if (result->refusal.isEmpty() && status == Status::Cloned && !m_targetIdAtRead.isEmpty()) {
+            UnfinishedRestoreStore().remove(m_targetIdAtRead);
+        }
+        // Also with problems of another kind: every later copy would read
+        // every file for it.
+        if (result->refusal.isEmpty() && result->outcome.restoreStarted && application::everyFileIsThere(result->outcome.restore)) {
             FailedFlushStore().remove(FailedFlushStore::keyFor(m_targetIdAtRead, m_targetRoot));
         }
     } else {

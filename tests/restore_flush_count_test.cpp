@@ -380,6 +380,8 @@ int main()
         options.flushGroupFiles = inTheMiddle ? 5 : 100'000;
         int told = 0;
         options.onFlushFailed = [&told] { ++told; };
+        int toldPulled = 0;
+        options.onPulledWhileWriting = [&toldPulled] { ++toldPulled; };
         const std::string prefix = seabass::pathToUtf8(f.target);
         bool fails = true;
         bool pulled = false;
@@ -443,8 +445,13 @@ int main()
         for (const auto &earlier : {EarlierFailedFlush{true, false}, EarlierFailedFlush{false, true}}) {
             options.earlierFailedFlush = earlier;
             const RestoreSummary failing = RestoreStickBackup::execute(options);
-            assert(failing.flushFailed && failing.flushFailedAgain && has(failing, "use another one") && !has(failing, "Unplug it"));
+            assert(failing.flushFailed && failing.flushFailedAgain && has(failing, "It may be failing: use another one")
+                   && !has(failing, "Unplug it"));
         }
+        // Only pulled before that: the first time (#604).
+        options.earlierFailedFlush = EarlierFailedFlush{true, false, true};
+        const RestoreSummary afterAPull = RestoreStickBackup::execute(options);
+        assert(afterAPull.flushFailed && !afterAPull.flushFailedAgain && has(afterAPull, "Unplug it"));
 
         // A folder is not unplugged.
         options.earlierFailedFlush.reset();
@@ -453,14 +460,15 @@ int main()
         const RestoreSummary folder = RestoreStickBackup::execute(options);
         assert(folder.flushFailed && !has(folder, "Unplug") && has(folder, "another drive"));
 
-        // The drive goes: that is no lost write, and nothing is told.
+        // The drive goes: that is no lost write, and told as what it is (#604).
+        assert(toldPulled == 0);
         options.targetIsStick = true;
         fs::remove_all(f.target / "PIONEER");
         told = 0;
         pulled = true;
         const RestoreSummary gone = RestoreStickBackup::execute(options);
         seabass::infrastructure::setFilesystemFlushForTests({});
-        assert(gone.driveRemoved && told == 0 && !gone.flushFailed);
+        assert(gone.driveRemoved && told == 0 && !gone.flushFailed && toldPulled == 1);
         std::cout << "case " << (inTheMiddle ? "told-group" : "told-last") << " (told, and nothing removed until it was unplugged) OK\n";
     }
 

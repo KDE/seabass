@@ -271,9 +271,13 @@ Page {
                 }
             }
             StickWriteWarning {
+                objectName: "cloneStickWarning"
                 visible: root.controller.cloning === true
                 text: root.controller.stage === "restore"
                     ? "Writing " + root.targetName + ". Do not remove either stick until this finishes."
+                        + (root.controller.comparesAfterACut === true
+                           ? " The last restore or copy onto it did not finish, so every file already there is compared "
+                             + "first. That can take a while, and is only done until a copy is complete." : "")
                     : "Reading " + root.sourceLabel + ". Do not remove either stick until this finishes."
             }
             Label {

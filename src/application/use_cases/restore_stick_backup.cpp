@@ -2128,6 +2128,13 @@ std::string spellingSentence(const RestoreSummary &summary)
                        "nothing to do.";
 }
 
+bool everyFileIsThere(const RestoreSummary &summary)
+{
+    return summary.status == RestoreSummary::Status::Restored
+        || (summary.status == RestoreSummary::Status::RestoredWithProblems && summary.writeErrors.empty()
+            && !summary.archiveReadFailed && summary.databasesNotConfirmed == 0 && !summary.flushFailedEarlier);
+}
+
 std::string failedFlushSentence(const RestoreSummary &summary)
 {
     if (!summary.flushFailed && !summary.flushFailedEarlier) {
@@ -2138,8 +2145,8 @@ std::string failedFlushSentence(const RestoreSummary &summary)
                "another drive.";
     }
     if (summary.flushFailedAgain) {
-        return "This USB Stick did not take everything written to it, again after it was unplugged and plugged in. It is "
-               "probably failing: use another one.";
+        return "This USB Stick did not take everything written to it, again after it was unplugged and plugged in. "
+               "It may be failing: use another one.";
     }
     return "This USB Stick did not take everything written to it, so some files may be missing or damaged. Unplug it, plug "
            "it in again, then start again.";
@@ -2729,8 +2736,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // Only with a reason to doubt the drive (#407): otherwise a file with
     // the backup's size and mtime is the backup's, and is not read. Its
     // part of the bar is the same either way: read, or done from the start.
-    const bool checkUnchanged = options.checkEveryFile || options.readErrorsSeen || plan.targetStatFailed
-                                || (options.earlierFailedFlush && options.earlierFailedFlush->unplugged);
+    // And after a run that was cut short: a file can have its size and time
+    // there without all of its content (#604). Not while a flush that failed
+    // stands: the stick reads well from the computer's memory then.
+    const bool flushStands = options.earlierFailedFlush && !options.earlierFailedFlush->unplugged;
+    progress.afterACut = !flushStands && (options.targetPartlyRestored || options.earlierFailedFlush);
+    const bool checkUnchanged = options.checkEveryFile || options.readErrorsSeen || plan.targetStatFailed || progress.afterACut;
     bar.toRead = plan.totalBytes - plan.bytesToWrite;
     const bool writesAfter = plan.bytesToWrite > 0;
     const bool comparedAll = !checkUnchanged || compareContent(
@@ -3121,8 +3132,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             failures.targetWrite = true;
         }
     };
+    bool pulledTold = false;
+    const auto tellPulled = [&] {
+        if (options.onPulledWhileWriting && !std::exchange(pulledTold, true)) {
+            options.onPulledWhileWriting();
+        }
+    };
     // `unconfirmed`: files written whose flush did not come back, so they are not told as complete.
     const auto driveGone = [&](std::size_t unconfirmed) {
+        tellPulled();
         summary.status = RestoreSummary::Status::Failed;
         summary.driveRemoved = true;
         const std::size_t complete = summary.filesWritten - std::min(summary.filesWritten, unconfirmed);
@@ -3138,12 +3156,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // Told at once: a crash after it must not lose it.
     const auto noteFlushFailed = [&] {
         std::error_code thereEc;
-        if (!fs::is_directory(longPathSafe(options.targetRoot), thereEc)) {
-            return;  // gone, and nothing of it is in the computer's memory any more
+        if (targetLost || !fs::is_directory(longPathSafe(options.targetRoot), thereEc)) {
+            tellPulled();  // gone, and nothing of it is in the computer's memory any more
+            return;
         }
         summary.flushFailed = true;
         summary.flushFailedAgain = options.earlierFailedFlush
-                                   && (options.earlierFailedFlush->unplugged || options.earlierFailedFlush->again);
+                                   && ((options.earlierFailedFlush->unplugged && !options.earlierFailedFlush->onlyPulled)
+                                       || options.earlierFailedFlush->again);
         if (options.onFlushFailed) {
             options.onFlushFailed();
         }

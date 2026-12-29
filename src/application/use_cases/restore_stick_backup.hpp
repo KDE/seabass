@@ -62,6 +62,9 @@ struct RestoreProgress
     std::uint64_t bytesMoved = 0;
     std::optional<std::uint64_t> bytesLeft;
     std::string currentFile;
+    // Comparing because an earlier restore or clone onto this target was cut
+    // short: every file that looks unchanged is read.
+    bool afterACut = false;
 };
 
 // Runs after the files are in place and reports every track the restored
@@ -95,6 +98,9 @@ struct EarlierFailedFlush
 {
     bool unplugged = false;  // since then: what is read now is the stick's
     bool again = false;      // it had failed before that, and was unplugged in between
+    // No flush failed: it was pulled before the last files were confirmed
+    // (#604). A flush that fails after that is the first one.
+    bool onlyPulled = false;
 };
 
 struct RestoreOptions
@@ -122,6 +128,9 @@ struct RestoreOptions
     // Told as soon as a flush fails with the target still there, from the
     // thread of the restore.
     std::function<void()> onFlushFailed;
+    // Told once when the target goes while files are written to it: one of
+    // them can be there with its size and time but not its content (#604).
+    std::function<void()> onPulledWhileWriting;
     // The target is already partly restored by an earlier restore that
     // did not finish (#232): a Carry On, or a restore onto a stick noted
     // as half restored. A run stopped before it writes leaves it so, and
@@ -462,6 +471,12 @@ std::string coverLinksSentence(const RestoreSummary &summary);
 // remove what the backup does not hold. Only a backup that read the whole
 // stick says, by leaving a file out, that the stick did not have it.
 std::string extrasStayReason(const infrastructure::stick_backup::BackupManifest &manifest);
+
+// Whether every file of the backup is on the target after this run: problems
+// of another kind (a finding of the library check, a file the backup holds only
+// in part, one it refuses to place) do not make it half restored, and restoring
+// again would not change them.
+bool everyFileIsThere(const RestoreSummary &summary);
 
 // What to do about a stick that did not take everything (flushFailed,
 // flushFailedEarlier); empty when it did.
