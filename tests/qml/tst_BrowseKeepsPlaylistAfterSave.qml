@@ -461,13 +461,18 @@ TestCase {
         const row = trackRow(t, from);
         const start = grabPoint(row);
         const x = row.mapToItem(t.list, start.x, 0).x;
-        const y = Math.max(2, (gap > from ? gap + 0.5 : gap - 0.5) * t.page.rowHeight + 2);
         mousePress(row, start.x, start.y, Qt.LeftButton);
         for (let i = 1; i <= 4; ++i) {
             mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
         }
+        // Over the header, with the list at its top: held near an edge it
+        // would scroll under the pointer.
+        mouseMove(t.list, x, -12, 0, Qt.LeftButton);
+        tryCompare(findChild(t.page, "trackDropArea"), "containsDrag", false);
+        t.list.positionViewAtBeginning();
+        const y = Math.max(2, (gap - 0.25) * t.page.rowHeight - t.list.contentY);
         for (let i = 3; i >= 0; --i) {
-            mouseMove(t.list, x + 12 * i, y + i, 0, Qt.LeftButton);
+            mouseMove(t.list, x + 12 * i, y, 0, Qt.LeftButton);
         }
         tryCompare(findChild(t.page, "playlistDropGap"), "gapIndex", gap);
         mouseRelease(t.list, x, y, Qt.LeftButton);

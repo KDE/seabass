@@ -378,19 +378,23 @@ TestCase {
         compare(calls(t), "create Brand New; add to Brand New: 1000,1001,1002");
     }
 
-    // Row `from` pressed and held over gap `gap`, in the list's coordinates:
-    // the rows move under the pointer. A gap further down is held in its
-    // middle, one further up by the row above it. Gives the point.
+    // Row `from` pressed and held over gap `gap`, on the end of the row above
+    // it: there it opens, and stays open. Over the header first, as a gap open
+    // further up would have the rows below it a row lower. Gives the point.
     function dragInList(t, from, gap) {
         const row = trackRow(t, from);
-        const at = Qt.point(200, Math.max(2, (gap > from ? gap + 0.5 : gap - 0.5) * t.page.rowHeight + 2));
         mousePress(row, 200, row.height / 2, Qt.LeftButton);
         for (let i = 1; i <= 4; ++i) {
             mouseMove(row, 200 - 6 * i, row.height / 2 + 2 * i, 0, Qt.LeftButton);
         }
+        const area = findChild(t.page, "trackDropArea");
+        mouseMove(t.list, 200, -12, 0, Qt.LeftButton);
+        tryCompare(area, "containsDrag", false);
+        const at = Qt.point(200, Math.max(2, (gap - 0.25) * t.page.rowHeight - t.list.contentY));
         for (let i = 4; i >= 0; --i) {
-            mouseMove(t.list, at.x + 12 * i, at.y + i, 0, Qt.LeftButton);
+            mouseMove(t.list, at.x + 12 * i, at.y, 0, Qt.LeftButton);
         }
+        tryVerify(() => area.containsDrag && Math.abs(area.drag.y - at.y) < 2, 3000, "held there");
         return at;
     }
     // Within the playlist they land together at the gap, in the list's
