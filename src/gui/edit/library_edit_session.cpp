@@ -129,7 +129,7 @@ void LibraryEditSession::noteStagedFrom()
     }
 }
 
-void LibraryEditSession::noteStaged(const std::vector<QStringList> &formats)
+void LibraryEditSession::noteStaged(const std::vector<const PendingChange *> &changes)
 {
     if (m_changes.empty()) {
         m_stagedFrom.clear();
@@ -138,9 +138,12 @@ void LibraryEditSession::noteStaged(const std::vector<QStringList> &formats)
         m_saveCutOff = false;
     }
     noteStagedFrom();
-    for (const QStringList &one : formats) {
-        for (const QString &format : one) {
-            if (!knowsLibrary(m_stagedFrom, format.toStdString())) {
+    for (const PendingChange *change : changes) {
+        // A playlist edit was looked up on the stick by itself.
+        const bool forRows = change->playlistEdited().isEmpty();
+        const QStringList formats = change->formatsTouched();
+        for (const QString &format : formats) {
+            if (!knowsLibrary(m_stagedFrom, format.toStdString(), forRows)) {
                 m_stagedUnread.insert(format);
             }
         }
@@ -412,7 +415,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change)
         return false;
     }
     noteStick();
-    noteStaged({change->formatsTouched()});
+    noteStaged({change.get()});
     m_editorOwner = owner;
     const QString id = change->id();
     bool wasDirty = dirty();
@@ -459,13 +462,13 @@ bool LibraryEditSession::stageAll(std::vector<std::unique_ptr<PendingChange>> ch
         return false;
     }
     noteStick();
-    std::vector<QStringList> formats;
+    std::vector<const PendingChange *> staged;
     for (const auto &change : changes) {
         if (change) {
-            formats.push_back(change->formatsTouched());
+            staged.push_back(change.get());
         }
     }
-    noteStaged(formats);
+    noteStaged(staged);
     m_editorOwner = owner;
     const bool wasDirty = dirty();
     // By id, so replacing an already-staged one stays what it was in

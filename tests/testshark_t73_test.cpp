@@ -211,7 +211,8 @@ void pageHasRead(const testing::EngineChangeStick &stick)
     const std::string root = testing::stickRootOf(stick);
     marks.forget(root);
     for (const char *format : {"rekordbox", "engine"}) {
-        marks.putBack(root, seabass::gui::databaseMarks(format, stick.root));
+        const auto now = seabass::gui::databaseMarks(format, stick.root);
+        marks.publish(root, format, seabass::gui::marksOfRead(format, now, now));
     }
 }
 

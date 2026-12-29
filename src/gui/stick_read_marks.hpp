@@ -142,12 +142,23 @@ inline ReadMarks marksOfRead(const std::string &format, const ReadMarks &before,
 }
 
 // Whether the marks say how the library `format` is saved to looked: the
-// databases a save of it writes were all marked, there or not.
-inline bool knowsLibrary(const ReadMarks &marks, const std::string &format)
+// databases a save of it writes were all marked, there or not. A change made
+// for rows a page shows needs a read that gave a page its rows; a look for a
+// playlist is none (playlistWhereabouts()).
+inline bool knowsLibrary(const ReadMarks &marks, const std::string &format, bool forRows = true)
 {
-    return format == "engine" ? marks.contains("Engine Library/Database2/m.db")
-                              : marks.contains("PIONEER/rekordbox/export.pdb")
-                                    && marks.contains("PIONEER/rekordbox/exportLibrary.db");
+    const std::vector<std::string> databases = format == "engine"
+        ? std::vector<std::string>{"Engine Library/Database2/m.db"}
+        : std::vector<std::string>{"PIONEER/rekordbox/export.pdb", "PIONEER/rekordbox/exportLibrary.db"};
+    bool rowsRead = false;
+    for (const std::string &database : databases) {
+        const auto mark = marks.find(database);
+        if (mark == marks.end()) {
+            return false;
+        }
+        rowsRead = rowsRead || !mark->second.by.empty();
+    }
+    return rowsRead || !forRows;
 }
 
 inline bool anyDatabaseThere(const ReadMarks &marks)
@@ -318,6 +329,8 @@ private:
             const auto [at, isNew] = merged.emplace(file, mark);
             if (!isNew && (over == Over::All || (over == Over::Own && (at->second.by.empty() || at->second.by == format)))) {
                 at->second = mark;
+            } else if (!isNew && at->second.by.empty() && sameMark(at->second, mark)) {
+                at->second.by = mark.by;  // the same file, and now a page shows it
             }
         }
         have = std::make_shared<const ReadMarks>(std::move(merged));

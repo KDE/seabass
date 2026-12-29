@@ -256,7 +256,7 @@ private:
     std::set<QString> m_stagedUnread;
     // The stick went during a save, which may have left half of itself.
     bool m_saveCutOff = false;
-    void noteStaged(const std::vector<QStringList> &formats);
+    void noteStaged(const std::vector<const PendingChange *> &changes);
     // Why these changes are not saved then; empty when all is known.
     QString refusalUnread() const;
     // m_lastBackups belong to a save that did not finish; see

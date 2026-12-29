@@ -525,6 +525,15 @@ int main(int argc, char **argv)
         }
         check(session->canUndo(), "Undo Last Save is there");
         session->discard();
+        // The page still shows its old rows: a look for a playlist does not
+        // vouch for them.
+        StickReadMarks::instance().forget(testing::stickRootOf(stick));
+        gui::playlistWhereabouts(stick.pioneerPath(), stick.enginePath(), "Anything");
+        check(session->stage(testing::syncOntoEngine(stick)), "staged from the old rows");
+        const QString refused = errorOf(session, [&] { session->save(); });
+        check(refused.contains(QStringLiteral("can't tell whether")), "not saved: " + refused.toStdString());
+        session->discard();
+        readAll(stick);
         check(session->stage(testing::syncOntoEngine(stick)), "staged from what is there now");
         const QString error = errorOf(session, [&] { session->save(); });
         check(error.isEmpty(), "saved " + error.toStdString());
