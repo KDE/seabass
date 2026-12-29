@@ -706,6 +706,11 @@ Page {
         return root.playlistEditController.isRemovalStaged(root.shownPlaylist, track.filePath) === true
             && (track.pendingAddition !== true || root.leavesPlaylist(root.shownPlaylist, track.filePath));
     }
+    // Those of the leaving tracks that Save takes out in other libraries
+    // only: a move into a playlist the library shown does not have.
+    function leavingElsewhere(tracks) {
+        return tracks.filter(track => !root.leavesPlaylist(root.shownPlaylist, track.filePath));
+    }
     function takenFromShown(tracks) {
         return root.shownPlaylist.length === 0 ? [] : tracks.filter(track => track.filePath.length > 0
             && (track.importChangeId ?? "").length === 0 && track.awaitingRead !== true && track.recording !== true
@@ -741,7 +746,9 @@ Page {
                 : track.pendingImport === true ? qsTr("%1 waiting to be imported")
                 : (track.importChangeId ?? "").length > 0 ? qsTr("%1 put there by the import that waits for Save")
                 : track.unreadable === true ? qsTr("%1 waiting to be read from the stick")
-                : root.shownPlaylist.length > 0 && root.leavesShown(track) ? qsTr("%1 leaving the playlist already")
+                : root.shownPlaylist.length > 0 && root.leavesShown(track)
+                ? (root.leavingElsewhere([track]).length > 0 ? qsTr("%1 leaving the playlist in other libraries already")
+                                                             : qsTr("%1 leaving the playlist already"))
                 : qsTr("%1 not in the playlist");
             counts.set(why, (counts.get(why) ?? 0) + 1);
         }
@@ -788,6 +795,7 @@ Page {
                 // Refused: nothing is coming to take the held place.
                 root.settled();
                 root.keyDelete = null;
+                root.keyRemoval = null;
             }
         }
         // A create the name dialog asked for is staged (its lookup
@@ -841,6 +849,7 @@ Page {
                 Qt.callLater(root.settled);
             }
             root.sayKeyDelete();
+            root.sayKeyRemoval();
             // The real controller has no signal for its revision: this is
             // the one it sends.
             Qt.callLater(root.reviewPlaylistPopups);
@@ -3146,6 +3155,36 @@ Page {
         onRejected: root.keyDeletePlanned = ""
     }
 
+    // Why none of the tracks can be taken out of the playlist shown.
+    function nothingRemovableText(tracks) {
+        const playlist = root.shownPlaylist;
+        const one = tracks.length === 1;
+        if (tracks.every(track => track.recording === true)) {
+            return one ? qsTr("This is a recording, not a track of the library. Its menu has what can be done with it.")
+                : qsTr("These are recordings, not tracks of the library. The menu of each has what can be done with it.");
+        }
+        const leaving = root.leavingTracks(tracks);
+        if (leaving.length === 0) {
+            return qsTr("Seabass cannot take these tracks out of \"%1\": they still wait to be imported or to be read "
+                        + "from the stick again, or have no file on it. Open their menu to see what can be done with them.")
+                .arg(playlist);
+        }
+        if (leaving.length < tracks.length) {
+            return root.leftOutText(tracks, tracks) + " " + qsTr("Open their menu to see what can be done with them.");
+        }
+        const elsewhere = root.leavingElsewhere(leaving).length;
+        if (elsewhere > 0) {
+            return one ? qsTr("This track is taken out of \"%1\" when you Save, but only in other libraries of the stick, "
+                              + "not in the one shown here. To take it out here too, choose \"Keep\" in its menu, then "
+                              + "remove it.").arg(playlist)
+                : qsTr("These tracks are taken out of \"%2\" when you Save, but %1 of them only in other libraries of the "
+                       + "stick, not in the one shown here. To take them out here too, choose \"Keep\" in their menu, "
+                       + "then remove them.").arg(elsewhere).arg(playlist);
+        }
+        return (one ? qsTr("This track is taken out of \"%1\" when you Save. To keep it, choose \"Keep\" in its menu.")
+                    : qsTr("These tracks are taken out of \"%1\" when you Save. To keep them, choose \"Keep\" in their menu."))
+            .arg(playlist);
+    }
     // The Delete key on the selected tracks (#564). In a playlist it asks
     // whether they leave it or the stick, unless that was answered for good
     // (Preferences); a delete from the stick then still has its own question
@@ -3167,28 +3206,14 @@ Page {
         const playlist = root.shownPlaylist;
         const removable = root.removableTracks(tracks);
         if (removable.length === 0) {
-            const why = tracks.every(track => track.recording === true)
-                ? (tracks.length === 1
-                   ? qsTr("This is a recording, not a track of the library. Its menu has what can be done with it.")
-                   : qsTr("These are recordings, not tracks of the library. The menu of each has what can be done with it."))
-                : root.leavingTracks(tracks).length === tracks.length
-                ? (tracks.length === 1
-                   ? qsTr("This track is taken out of \"%1\" when you Save. To keep it, choose \"Keep\" in its menu.")
-                   : qsTr("These tracks are taken out of \"%1\" when you Save. To keep them, choose \"Keep\" in their menu."))
-                    .arg(playlist)
-                : qsTr("Seabass cannot take these tracks out of \"%1\": they still wait to be imported or to be read "
-                       + "from the stick again, or have no file on it. Open their menu to see what can be done with them.")
-                    .arg(playlist);
-            playlistEditMessage.show(why, false, qsTr("Nothing removed"));
+            playlistEditMessage.show(root.nothingRemovableText(tracks), false, qsTr("Nothing removed"));
             return;
         }
         const action = root.appSettingsController.deleteKeyAction ?? "ask";
         if (action === "remove") {
+            root.keyRemoval = {playlist: playlist, tracks: removable,
+                               leftOut: root.leftOutText(tracks, root.without(tracks, removable))};
             root.removeTracks(playlist, removable);
-            const leftOut = root.leftOutText(tracks, root.without(tracks, removable));
-            if (leftOut.length > 0) {
-                savedToast.show(leftOut);
-            }
         } else if (action === "delete" && tracks.length === 1) {
             root.deleteFromStickByKey(tracks);
         } else {
@@ -3233,6 +3258,23 @@ Page {
             root.keyDelete = null;
             savedToast.show(qsTr("\"%1\" is deleted from the stick when you Save. Until then \"Keep on Stick\" in its "
                                  + "menu, or Discard, takes that back.").arg(track.title));
+        }
+    }
+    // What the key's removal leaves out, said without a question before it:
+    // once it is staged, a look at the stick later, and not if it is refused.
+    property var keyRemoval: null
+    function sayKeyRemoval() {
+        const removal = root.keyRemoval;
+        const edits = root.playlistEditController;
+        // Out by a removal, or by its add taken back.
+        if (removal !== null
+            && removal.tracks.every(track => track.pendingAddition === true
+                                    ? edits.isAdditionStaged(removal.playlist, track.filePath) !== true
+                                    : edits.isRemovalStaged(removal.playlist, track.filePath) === true)) {
+            root.keyRemoval = null;
+            if (removal.leftOut.length > 0) {
+                savedToast.show(removal.leftOut);
+            }
         }
     }
     MessageDialog {

@@ -40,12 +40,17 @@ TestCase {
             property var chosen: []
             // The files staged to leave the playlist.
             property var leaving: []
+            // Those of them that leave it in another library only.
+            property var elsewhere: []
             // The stick could not be read: deleteTrack() stages nothing.
             property bool refuses: false
             signal pendingChanged()
             signal deleteTrackPlanned(var plan)
             function removeTracksFromPlaylist(rekordboxPath, enginePath, playlist, tracks, titles) {
                 calls.push("remove " + tracks.length + " from " + playlist);
+                if (refuses) {
+                    return true;  // as the real one: refused after the look
+                }
                 leaving = leaving.concat(tracks.map(track => track.filePath));
                 ++fake.pendingRevision;
                 fake.pendingChanged();
@@ -72,6 +77,9 @@ TestCase {
             function isTrackChosenForDelete(filePath) { return chosen.indexOf(filePath) >= 0; }
             function isTrackDeleteStaged(filePath) { return chosen.indexOf(filePath) >= 0; }
             function isRemovalStaged(playlist, filePath) { return leaving.indexOf(filePath) >= 0; }
+            function leavesPlaylist(playlist, filePath) {
+                return leaving.indexOf(filePath) >= 0 && elsewhere.indexOf(filePath) < 0;
+            }
             function isAdditionStaged(playlist, filePath) { return false; }
         }
     }
@@ -215,6 +223,70 @@ TestCase {
         keyClick(Qt.Key_Delete);
         compare(calls(t), "remove 3 from Held Playlist");
         compare(t.toast.text, said);
+    }
+
+    // Refused after the look at the stick: what is left out is not said, now
+    // or when something else is staged.
+    function test_aRefusedRemovalSaysNothingOfTheRest() {
+        const t = makePage(true);
+        realAppSettings.deleteKeyAction = "remove";
+        const file = t.list.itemAtIndex(1).filePath;
+        t.edits.leaving = [t.list.itemAtIndex(0).filePath];
+        ++t.edits.pendingRevision;
+        t.edits.refuses = true;
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        compare(calls(t), "remove 2 from Held Playlist");
+        compare(t.toast.text, "", "not staged yet");
+        t.edits.errorMessage = "The stick could not be read. Plug it in again, then try once more.";
+        tryCompare(t.message, "visible", true);
+        t.message.close();
+        t.edits.leaving = t.edits.leaving.concat([file, t.list.itemAtIndex(2).filePath]);
+        t.edits.pendingChanged();
+        compare(t.toast.text, "");
+    }
+
+    // A move into a playlist the library shown does not have takes the track
+    // out in the others only.
+    function test_leavingInAnotherLibraryOnly() {
+        const t = makePage(true);
+        const files = [0, 1].map(i => t.list.itemAtIndex(i).filePath);
+        t.edits.elsewhere = [files[0]];
+        t.edits.leaving = files;
+        ++t.edits.pendingRevision;
+        clickRow(t, 0);
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.message, "visible", true);
+        verify(t.message.headline.indexOf("only in other libraries of the stick, not in the one shown here") > 0,
+               t.message.headline);
+        t.message.close();
+        clickRow(t, 1, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.message, "visible", true);
+        verify(t.message.headline.indexOf("but 1 of them only in other libraries of the stick") > 0, t.message.headline);
+        t.message.close();
+        clickRow(t, 3, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.keyDialog, "opened", true);
+        verify(t.keyDialog.detailText.indexOf("2 of the 4 selected tracks stay as they are: 1 leaving the playlist in "
+                                              + "other libraries already, 1 leaving the playlist already.") === 0,
+               t.keyDialog.detailText);
+        answer(t.keyDialog, "deleteKeyCancelButton");
+        compare(calls(t), "");
+    }
+
+    // Some leave already, and nothing can be done about the rest.
+    function test_someLeavingAndTheRestNotRemovable() {
+        const t = makePage(true);
+        const leaving = {sourceId: "a", filePath: "/x/a.mp3", playlistNames: ["Held Playlist"], pendingAddition: false};
+        const waiting = {sourceId: "b", filePath: "/x/b.mp3", playlistNames: ["Held Playlist"], pendingAddition: false,
+                         pendingImport: true, importChangeId: "c"};
+        t.edits.leaving = [leaving.filePath];
+        ++t.edits.pendingRevision;
+        compare(t.page.nothingRemovableText([leaving, waiting]),
+                "2 of the 2 selected tracks stay as they are: 1 leaving the playlist already, 1 waiting to be imported. "
+                + "Open their menu to see what can be done with them.");
     }
 
     // The question would open under the card.
