@@ -20,6 +20,7 @@
 //             the copy is removed all the same and the save says so
 //   undo      Undo Last Save brings exportExt.pdb back byte for byte
 //   cancelled a cancel after the first of two groups: its tag has moved
+//   repair    Library Health's repair of a row whose file is gone, with Undo
 //   failed    a later change fails: the file is as before the save
 
 #include <QCoreApplication>
@@ -43,8 +44,10 @@
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/duplicate_cleanup.hpp"
+#include "domain/library_consistency.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -388,6 +391,34 @@ void cancelledCase()
     checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight, kFifteen}}}, "its tag has moved");
 }
 
+void repairCase()
+{
+    const Stick stick = freshStick("repair");
+    const std::string before = bytesOf(stick.ext());
+    domain::LibraryConsistencyIssue issue;
+    issue.kind = domain::LibraryConsistencyIssue::Kind::Repairable;
+    for (const domain::Track &row : deviceRows(stick)) {
+        if (row.sourceId == "2") {
+            issue.survivor = row;
+        } else if (row.sourceId == "3") {
+            issue.brokenGroup = {row};
+        }
+    }
+    if (!issue.survivor || issue.brokenGroup.empty()) {
+        check(false, "the stick lists rows 2 and 3");
+        return;
+    }
+    fs::remove(pathFromUtf8(issue.brokenGroup.front().filePath));
+    const SaveLoopResult result =
+        save(stick, {std::make_shared<RepairIssueChange>(pathToQString(stick.pioneer()), issue, 1)});
+    checkCleaned(result, "the broken row");
+    checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight, kFifteen}}}, "the kept row has both");
+    const SaveLoopResult undone =
+        save(stick, {std::make_shared<RestoreBackupsChange>(result.backups, result.afterFingerprints)});
+    check(undone.error.isEmpty(), "Undo Last Save goes through");
+    check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as before the save");
+}
+
 void failedCase()
 {
     const Stick stick = freshStick("failed");
@@ -418,7 +449,7 @@ int main(int argc, char **argv)
         {"bytes", bytesCase},       {"chain", chainCase},         {"strict", strictCase},
         {"only", onlyCase},         {"both", bothCase},           {"two", twoCase},
         {"untagged", untaggedCase}, {"damaged", damagedCase},     {"undo", undoCase},
-        {"cancelled", cancelledCase}, {"failed", failedCase},
+        {"cancelled", cancelledCase}, {"failed", failedCase},     {"repair", repairCase},
     };
     const auto found = cases.find(which);
     if (found == cases.end()) {

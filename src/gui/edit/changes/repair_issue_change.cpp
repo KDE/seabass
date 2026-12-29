@@ -8,9 +8,12 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
+#include "gui/edit/changes/moved_tag_links.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
@@ -147,6 +150,16 @@ std::vector<BackupTarget> RepairIssueChange::filesToBackup(SaveContext &ctx) con
         row.format = format.toStdString();
         if (auto origins = cueOriginsBackupTarget(m_path.toStdString(), row, "consistency-repair")) {
             targets.push_back(*origins);
+        }
+    }
+    // The My Tags players find by export.pdb's ids (#625).
+    if (format == "rekordbox") {
+        std::vector<std::string> removed;
+        for (const domain::Track &broken : m_issue.brokenGroup) {
+            removed.push_back(broken.sourceId);
+        }
+        if (const auto tags = tagFileToBackup(ctx, m_path.toStdString(), removed)) {
+            targets.push_back({*tags, "consistency-repair"});
         }
     }
     return targets;
@@ -323,6 +336,11 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     }
 
     if (format == "rekordbox") {
+        std::vector<std::pair<std::string, std::string>> removedToKept;
+        for (const domain::Track &broken : m_issue.brokenGroup) {
+            removedToKept.emplace_back(broken.sourceId, survivor.sourceId);
+        }
+        moveTagLinksAtTheEnd(ctx, root, removedToKept, "consistency-repair");
         if (!m_issue.survivorCues.empty()) {
             const auto *pathIndex = sharedAnlzPathIndex(ctx, m_path);
             const uint32_t survivorId = static_cast<uint32_t>(std::stoul(survivor.sourceId));

@@ -7435,7 +7435,8 @@ endif()
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
 
-    # Bug #625: Clean Up moves a removed copy's My Tags in exportExt.pdb too.
+    # Bug #625: Clean Up and Library Health's repair move a removed row's My
+    # Tags in exportExt.pdb too.
     add_executable(moved_tag_links_test tests/moved_tag_links_test.cpp)
     target_include_directories(moved_tag_links_test PRIVATE src tests)
     target_compile_definitions(moved_tag_links_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -7447,7 +7448,7 @@ endif()
     if(NOT WIN32)
         target_link_libraries(moved_tag_links_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    foreach(_case bytes chain strict only both two untagged damaged undo cancelled failed)
+    foreach(_case bytes chain strict only both two untagged damaged undo cancelled failed repair)
         add_test(NAME moved_tag_links_${_case} COMMAND moved_tag_links_test ${_case})
         set_tests_properties(moved_tag_links_${_case} PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
