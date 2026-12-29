@@ -1015,7 +1015,26 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
                        const std::map<std::string, std::set<std::string>> *engineMembers)
 {
     const bool previousKnows = knowsOrigins(previous);
-    std::erase_if(next.declined, [](const auto &entry) { return isItemOriginKey(entry.first); });
+    // The origin keys this build settles: a track's, a playlist's, an
+    // entry's and the unknown lists, and the cue marks carried below. Any
+    // other key under the heads is a newer build's: it goes on as it was
+    // (1.0 port review), from `next` or else from `previous`.
+    const auto settledHere = [](const std::string &text) {
+        if (!isItemOriginKey(text)) {
+            return false;
+        }
+        const bool seabass = text.starts_with(SeabassHead);
+        const auto item = parseItemKey(text.substr(seabass ? SeabassHead.size() : UnknownHead.size()));
+        return item && (structureKind(item->kind) || (seabass && isCueKind(item->kind)));
+    };
+    std::erase_if(next.declined, [&](const auto &entry) { return settledHere(entry.first); });
+    if (previous) {
+        for (const auto &[text, state] : previous->declined) {
+            if (isItemOriginKey(text) && !settledHere(text)) {
+                next.declined.emplace(text, state);
+            }
+        }
+    }
     // Seabass's cue marks (#560) go on, but not for a cue whose row the
     // save applied: the DJ took a side there, and what the save writes over
     // is marked anew (recordSeabassWrites).
@@ -1335,6 +1354,16 @@ void keepValue(RekordboxBaseline &next, const RekordboxBaseline *previous, const
             break;
         }
     }
+    // A cue's Seabass mark (#560) goes back with it: settleItemOrigins
+    // dropped it for a cue the page applied, and the cue did not land.
+    if (isCueKind(key.kind)) {
+        const std::string mark = seabassMarkKey(text);
+        if (previous && previous->declined.count(mark)) {
+            next.declined[mark] = previous->declined.at(mark);
+        } else {
+            next.declined.erase(mark);
+        }
+    }
     // An answer remembered with the value (MetadataEdit::rememberAs, a
     // declined entry of the value's key) goes back with it: the value did
     // not land, so neither did the answer, and the item is asked again as
@@ -1348,21 +1377,55 @@ void keepValue(RekordboxBaseline &next, const RekordboxBaseline *previous, const
 
 }  // namespace
 
-std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const std::vector<SeabassWrite> &writes)
+void dropSettledCueMarks(RekordboxBaseline &record, const std::vector<std::string> &cueKeys)
+{
+    for (const std::string &key : cueKeys) {
+        record.declined.erase(seabassMarkKey(key));
+    }
+}
+
+std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const std::vector<SeabassWrite> &writes,
+                                             const std::set<std::string> &cueKeysLeft)
 {
     std::vector<std::string> unlisted;
     for (const auto &write : writes) {
         const std::vector<std::size_t> &rows = baseline.trackRowsOf(write.pathKey);
         const bool found = !rows.empty();
+        // A cue still asked about or declined (cueKeysLeft) stays as the
+        // record has it, with its mark: the write carried rekordbox's cue
+        // there only because nobody chose yet.
+        const auto left = [&](const CuePoint &cue) {
+            return !cueKeysLeft.empty() && cueKeysLeft.contains(cueItemKey(write.pathKey, cue));
+        };
+        std::vector<CuePoint> written;
+        if (write.cues) {
+            std::copy_if(write.cues->begin(), write.cues->end(), std::back_inserter(written),
+                         [&](const CuePoint &cue) { return !left(cue); });
+        }
         if (found && write.cues) {
-            noteReplacedCues(baseline, write.pathKey, baseline.tracks[rows.front()].cues, *write.cues);
+            std::vector<BaselineCue> before = baseline.tracks[rows.front()].cues;
+            std::erase_if(before, [&](const BaselineCue &cue) { return left(cue.cue); });
+            noteReplacedCues(baseline, write.pathKey, before, written);
         }
         for (const std::size_t i : rows) {
             BaselineTrack &row = baseline.tracks[i];
             if (write.cues) {
+                std::vector<BaselineCue> was = std::move(row.cues);
                 row.cues.clear();
-                for (const auto &cue : *write.cues) {
-                    row.cues.push_back(BaselineCue{cue, ValueOrigin::Seabass});
+                for (const auto &cue : was) {
+                    if (left(cue.cue)) {
+                        row.cues.push_back(cue);
+                    }
+                }
+                for (const auto &cue : written) {
+                    // A cue the write left as it was keeps who put it there.
+                    const auto same = std::find_if(was.begin(), was.end(), [&](const BaselineCue &old) {
+                        return old.cue.kind == cue.kind
+                            && (cue.kind != CuePoint::Kind::Hot || old.cue.hotCueNumber == cue.hotCueNumber)
+                            && sameCuePlace(old.cue, cue, 1.0) && old.cue.comment == cue.comment
+                            && old.cue.color == cue.color;
+                    });
+                    row.cues.push_back(BaselineCue{cue, same == was.end() ? ValueOrigin::Seabass : same->origin});
                 }
             }
             if (write.rating) {

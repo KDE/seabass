@@ -596,6 +596,10 @@ struct EngineUpdateProposal
     // conflict that holds items only while it is open lists them as its
     // own (EngineUpdateConflict::heldWhileOpen), not here.
     std::vector<std::string> declinedSuppressed;
+    // Cue keys whose Seabass mark (#560) both libraries settled: each
+    // holds the cue the mark says rekordbox had there. The record drops
+    // the marks (dropSettledCueMarks).
+    std::vector<std::string> cueMarksSettled;
     // How many of those the user declined; the others are held with a
     // refusal, and nobody declined them.
     std::size_t declinedBefore = 0;

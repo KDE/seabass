@@ -579,7 +579,7 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
         return {};  // nothing both libraries have that the record lacks
     }
     const auto writes = seabassWritesFor(stickRoot, after.rekordboxWrites, pathKeyOf);
-    const auto unlisted = domain::recordSeabassWrites(*baseline, writes);
+    const auto unlisted = domain::recordSeabassWrites(*baseline, writes, {});
 
     if (nowSequence) {
         baseline->pdbSequence = *nowSequence;

@@ -5149,6 +5149,24 @@ private:
         std::vector<CuePoint> padsBack;  // Engine's cues on dropPads
         std::set<int> askedPads;
         std::vector<CuePoint> askedPadsBack;
+        std::vector<CuePoint> askedMemory;  // rekordbox's memory cues near one Seabass removed
+        // Brought back means rekordbox's cues where the mark says, within a
+        // millisecond: an export puts back what it had to the sample. A cue
+        // only near it is asked about (#560 review round 3).
+        const auto sameWritten = [](const std::vector<CuePoint> &x, const std::vector<CuePoint> &y) {
+            return sameCuesForSync(x, y, 1.0);
+        };
+        // What Seabass did to a pad rekordbox had `before` on.
+        const auto seabassDid = [&](const std::vector<CuePoint> &now, const std::vector<CuePoint> &before) {
+            if (now.empty()) {
+                return std::string("cleared it");
+            }
+            if (now.size() == 1 && before.size() == 1 && now[0].isLoop && !before[0].isLoop
+                && std::abs(now[0].positionMs - before[0].positionMs) <= 1.0) {
+                return "made it a loop at " + places(before);
+            }
+            return "moved it to " + places(now);
+        };
         const auto replacedAt = [&](const std::string &cueKey) {
             return base ? replacedCues(*base, cueKey) : std::nullopt;
         };
@@ -5175,6 +5193,11 @@ private:
                 bHot.count(pad) ? bHot.at(pad) : std::vector<const BaselineCue *>{};
             const std::vector<CuePoint> bn = cuesOf(bnRows);
             if (samePad(rn, en)) {
+                // Both hold what the mark says rekordbox had: it is spent.
+                const std::string padKey = cueItemKey(key, padCue(pad));
+                if (const auto was = replacedAt(padKey); was && sameWritten(*was, rn)) {
+                    out.cueMarksSettled.push_back(padKey);
+                }
                 continue;
             }
             const std::string itemKeyText = cueItemKey(key, padCue(pad));
@@ -5233,14 +5256,12 @@ private:
             }
             if (samePad(bn, en)) {
                 const auto replaced = rn.empty() ? std::nullopt : replacedAt(itemKeyText);
-                if (replaced && samePad(*replaced, rn)) {
+                if (replaced && sameWritten(*replaced, rn)) {
                     dropPads.insert(pad);
                     padsBack.insert(padsBack.end(), en.begin(), en.end());
                     broughtBack.push_back(Pending{item, EngineUpdateReason::ExportBroughtBack,
                                                   "rekordbox's export brought back " + padName + " at " + places(rn)
-                                                      + "; Seabass had "
-                                                      + (en.empty() ? std::string("cleared it")
-                                                                    : "moved it to " + places(en))});
+                                                      + "; Seabass had " + seabassDid(en, rn)});
                     continue;
                 }
                 if (!rn.empty() && (replaced || originOf(bnRows) == ValueOrigin::Seabass)) {
@@ -5249,8 +5270,9 @@ private:
                     // export brought back: nothing on the stick says which.
                     std::string what = replaced
                         ? "rekordbox has " + padName + " at " + places(rn) + "; Seabass had "
-                            + (en.empty() ? "cleared it" : "moved it to " + places(en)) + " from "
-                            + places(*replaced)
+                            + (seabassDid(en, *replaced).starts_with("moved")
+                                   ? seabassDid(en, *replaced) + " from " + places(*replaced)
+                                   : seabassDid(en, *replaced))
                         : "rekordbox has " + padName + " at " + places(rn) + ", where Seabass had written "
                             + places(bn) + ", and nothing recorded what rekordbox had there before";
                     // The names typed in Engine that rekordbox's way takes
@@ -5423,6 +5445,15 @@ private:
                 unknownCues.push_back(bc);
             }
         }
+        // A memory cue Seabass removed that both hold again: its mark is spent.
+        for (const CuePoint &gone : memoryReplaced) {
+            const bool inRekordbox = std::any_of(rMem.begin(), rMem.end(),
+                                                 [&](const CuePoint &rc) { return sameCuePlace(rc, gone, 1.0); });
+            if (inRekordbox
+                && (within(seen.memoryCues, gone) > 0 || within(eMain, gone) > 0 || within(leftOut, gone) > 0)) {
+                out.cueMarksSettled.push_back(cueItemKey(key, gone));
+            }
+        }
         for (std::size_t i = 0; i < rMem.size(); ++i) {
             const CuePoint &rc = rMem[i];
             if (rUsed[i] || within(seen.memoryCues, rc) > 0 || within(eMain, rc) > 0 || within(leftOut, rc) > 0) {
@@ -5434,11 +5465,26 @@ private:
                 continue;
             }
             if (std::any_of(memoryReplaced.begin(), memoryReplaced.end(),
-                            [&](const CuePoint &cue) { return sameCuePlace(cue, rc, tol); })) {
+                            [&](const CuePoint &cue) { return sameCuePlace(cue, rc, 1.0); })) {
                 dropMemory.push_back(rc);
                 broughtBack.push_back(Pending{item, EngineUpdateReason::ExportBroughtBack,
                                               "rekordbox's export brought back " + memoryName(rc)
                                                   + "; Seabass had removed it"});
+                continue;
+            }
+            if (const auto near = std::find_if(memoryReplaced.begin(), memoryReplaced.end(),
+                                               [&](const CuePoint &cue) { return sameCuePlace(cue, rc, tol); });
+                near != memoryReplaced.end()) {
+                // Near the one Seabass removed, not on it: rekordbox's new
+                // cue, or the old one moved there; nothing says which.
+                conflicting.push_back(Pending{item, EngineUpdateReason::BothChanged,
+                                              "rekordbox has " + memoryName(rc) + "; Seabass had removed the one at "
+                                                  + places({*near}),
+                                              "Add " + memoryName(rc) + " to " + engineName + ", rekordbox's",
+                                              "Leave " + memoryName(rc) + " out of " + engineName
+                                                  + " and remove it from rekordbox"});
+                rekordboxWay.push_back([rc](Target t) { t.second->push_back(rc); });
+                askedMemory.push_back(rc);
                 continue;
             }
             tMem.push_back(rc);
@@ -5558,7 +5604,7 @@ private:
                     return dropPads.count(cue.hotCueNumber) > 0;
                 }
                 return std::any_of(dropMemory.begin(), dropMemory.end(),
-                                   [&](const CuePoint &gone) { return sameCuePlace(gone, cue, tol); });
+                                   [&](const CuePoint &gone) { return sameCuePlace(gone, cue, 1.0); });
             });
             cues.insert(cues.end(), padsBack.begin(), padsBack.end());
             cues.insert(cues.end(), extra.begin(), extra.end());
@@ -5657,7 +5703,9 @@ private:
             } else {
                 const std::string n = std::to_string(conflicting.size());
                 conflict.rekordboxSide = "Set these " + n + " cues in " + engineName + " as rekordbox has them";
-                conflict.engineSide = unknownCues.empty() && askedPads.empty()
+                conflict.engineSide = !askedPads.empty() || !askedMemory.empty()
+                    ? "Keep these " + n + " cues in " + engineName + " and write them onto rekordbox"
+                    : unknownCues.empty()
                     ? "Keep these " + n + " cues in " + engineName + " as they are"
                     : "Keep these " + n + " cues in " + engineName + " and write the ones rekordbox lacks back "
                       "onto rekordbox";
@@ -5684,10 +5732,11 @@ private:
                     cueHeader(itemsOf(conflicting), true, false, conflicting.front().reason, conflict.rekordboxSide),
                     std::move(*plan), key});
             }
-            if (!unknownCues.empty() || !askedPads.empty()) {
+            if (!unknownCues.empty() || !askedPads.empty() || !askedMemory.empty()) {
                 // Engine's way of the pads asked about writes Engine's over
                 // rekordbox's there too: the last write onto rekordbox.
                 dropPads.insert(askedPads.begin(), askedPads.end());
+                dropMemory.insert(dropMemory.end(), askedMemory.begin(), askedMemory.end());
                 padsBack.insert(padsBack.end(), askedPadsBack.begin(), askedPadsBack.end());
                 std::vector<CuePoint> back = restoreCues;
                 back.insert(back.end(), unknownCues.begin(), unknownCues.end());

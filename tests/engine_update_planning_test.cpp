@@ -733,7 +733,7 @@ void testSeabassReplacedCues()
         SeabassWrite write;
         write.pathKey = A;
         write.cues = std::move(cues);
-        assert(recordSeabassWrites(base, {write}).empty());
+        assert(recordSeabassWrites(base, {write}, {}).empty());
     };
     int failed = 0;
     const auto expect = [&failed](bool ok, const std::string &what) {
@@ -1018,6 +1018,236 @@ void testSeabassReplacedCues()
     }
     assert(failed == 0);
     std::cout << "cues Seabass replaced that rekordbox's export brought back (#560) OK\n";
+}
+
+// #560 review round 3: a save that stops keeps the marks it would have
+// dropped; a write records as Seabass's only the cues it changed, and
+// leaves a pad still asked about as the record had it; "brought back"
+// means the same place within a millisecond, anything else is asked; a
+// mark both libraries settled goes; and two texts.
+void testSeabassReplacedCuesRound3()
+{
+    const std::string A = "music/a.mp3";
+    const std::string pad2 = "cue:hot:2:" + A;
+    const std::string pad3 = "cue:hot:3:" + A;
+    const std::string mem60 = "cue:memory:60000:" + A;
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL #560 round 3: " << what << "\n";
+            ++failed;
+        }
+    };
+    const auto write = [&](RekordboxBaseline &base, std::vector<CuePoint> cues, const std::set<std::string> &left) {
+        SeabassWrite w;
+        w.pathKey = A;
+        w.cues = std::move(cues);
+        assert(recordSeabassWrites(base, {w}, left).empty());
+    };
+    const auto originOn = [&](const RekordboxBaseline &record, int pad) {
+        if (const BaselineTrack *row = record.findTrack(A)) {
+            for (const BaselineCue &cue : row->cues) {
+                if (cue.cue.kind == CuePoint::Kind::Hot && cue.cue.hotCueNumber == pad) {
+                    return cue.origin == ValueOrigin::Seabass ? std::string("Seabass")
+                        : cue.origin == ValueOrigin::Unknown  ? std::string("unknown")
+                                                              : std::string("rekordbox");
+                }
+            }
+        }
+        return std::string("no cue");
+    };
+    const auto rows = [](const EngineUpdateProposal &p) {
+        std::string text;
+        for (const auto &c : p.cuesToEngine) {
+            text += " [to Engine" + std::string(c.header.checkedByDefault ? ", ticked: " : ": ") + c.header.reasonText + "]";
+        }
+        for (const auto &c : p.cuesToRekordbox) {
+            text += " [to rekordbox" + std::string(c.header.checkedByDefault ? ", ticked: " : ": ") + c.header.reasonText
+                + "]";
+        }
+        for (const auto &c : p.conflicts) {
+            text += " [asked: " + c.header.reasonText + "]";
+        }
+        return text.empty() ? std::string(" nothing") : text;
+    };
+    const auto broughtBackTicked = [](const EngineUpdateProposal &p) {
+        return p.cuesToEngine.empty() && p.conflicts.empty() && p.cuesToRekordbox.size() == 1
+            && p.cuesToRekordbox[0].header.checkedByDefault
+            && p.cuesToRekordbox[0].header.reason == EngineUpdateReason::ExportBroughtBack;
+    };
+
+    // MUST 1: the page stages the brought-back row, the save stops before
+    // it lands (keepPreviousItems, as RecordRekordboxBaselineChange does):
+    // the mark is back, and the next Sync makes the same ticked row.
+    for (const bool memory : {false, true}) {
+        const std::string what = memory ? "stopped save, removed memory cue: " : "stopped save, cleared pad: ";
+        const std::string key = memory ? mem60 : pad2;
+        World w = memory ? cuePair({hot(1, 5000), mem(60000)}, {hot(1, 5000)})
+                         : cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000)});
+        RekordboxBaseline base = baselineOf(w);
+        write(base, {hot(1, 5000)}, {});
+        expect(base.declined.count("seabass:" + key) == 1, what + "marked");
+        expect(broughtBackTicked(plan(w, base)), what + "the export bringing it back is ticked, got" + rows(plan(w, base)));
+        const std::set<std::string> applied = {key};
+        RekordboxBaseline next =
+            nextBaseline(&base, w.rekordbox, w.rekordboxPlaylists, 15132, applied, applied, {}, stickRelative, lowerKey);
+        settleItemOrigins(next, &base, applied, applied, nullptr);
+        keepPreviousItems(next, &base, applied);
+        expect(next.declined.count("seabass:" + key) == 1
+                   && next.declined.at("seabass:" + key) == base.declined.at("seabass:" + key),
+               what + "the record keeps the mark");
+        const auto again = plan(w, next);
+        expect(broughtBackTicked(again), what + "the next Sync is the same ticked row, got" + rows(again));
+    }
+    // A key without a mark before has none after a stopped save either.
+    {
+        World w = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hot(2, 20000)});
+        RekordboxBaseline base = baselineOf(w);
+        RekordboxBaseline next = base;
+        next.declined["seabass:" + pad2] = "replaced 10000";
+        keepPreviousItems(next, &base, {pad2});
+        expect(next.declined.count("seabass:" + pad2) == 0, "stopped save: a mark previous lacked goes");
+    }
+
+    // SHOULD 2a: pad 1 is rekordbox's own, Seabass writes pad 2; then the
+    // DJ moves pad 1 in rekordbox: rekordbox's change, ticked to Engine.
+    {
+        World recorded = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hot(2, 20000)});
+        RekordboxBaseline base = baselineOf(recorded);
+        setOrigin(base, ValueOrigin::Rekordbox);
+        write(base, {hot(1, 5000), hot(2, 20000)}, {});
+        expect(originOn(base, 1) == "rekordbox", "untouched pad 1 keeps rekordbox's origin, got " + originOn(base, 1));
+        expect(originOn(base, 2) == "Seabass", "written pad 2 is Seabass's, got " + originOn(base, 2));
+        World w = cuePair({hot(1, 7000), hot(2, 20000)}, {hot(1, 5000), hot(2, 20000)});
+        const auto p = plan(w, base);
+        expect(p.conflicts.empty() && p.cuesToEngine.size() == 1 && p.cuesToEngine[0].header.checkedByDefault,
+               "rekordbox moving its own pad 1 is ticked to Engine, got" + rows(p));
+    }
+
+    // SHOULD 2b: pad 2 brought back (ticked), pad 3 asked. Saved with the
+    // ticked row only: pad 3 keeps its recorded value and mark, and is
+    // asked again.
+    {
+        World recorded = cuePair({hot(1, 5000), hot(2, 10000), hot(3, 30000)},
+                                 {hot(1, 5000), hot(2, 20000), hot(3, 35000)});
+        RekordboxBaseline base = baselineOf(recorded);
+        write(base, {hot(1, 5000), hot(2, 20000), hot(3, 35000)}, {});
+        World w = cuePair({hot(1, 5000), hot(2, 10000), hot(3, 40000)}, {hot(1, 5000), hot(2, 20000), hot(3, 35000)});
+        const auto p = plan(w, base);
+        expect(p.cuesToRekordbox.size() == 1 && p.cuesToRekordbox[0].header.checkedByDefault && p.conflicts.size() == 1,
+               "open pad: pad 2 ticked, pad 3 asked, got" + rows(p));
+        if (p.cuesToRekordbox.size() == 1 && p.conflicts.size() == 1) {
+            const std::set<std::string> offered = {pad2, pad3};
+            const std::set<std::string> applied = {pad2};
+            RekordboxBaseline next =
+                nextBaseline(&base, w.rekordbox, w.rekordboxPlaylists, 15132, offered, applied, {}, stickRelative, lowerKey);
+            settleItemOrigins(next, &base, applied, offered, nullptr);
+            write(next, p.cuesToRekordbox[0].plan.cuesToApply, {pad3});
+            const BaselineTrack *row = next.findTrack(A);
+            bool at35 = false;
+            for (const BaselineCue &cue : row->cues) {
+                at35 = at35 || (cue.cue.kind == CuePoint::Kind::Hot && cue.cue.hotCueNumber == 3 && cue.cue.positionMs == 35000);
+            }
+            expect(at35, "open pad: the record keeps pad 3 at 0:35.000");
+            expect(next.declined.count("seabass:" + pad3) == 1 && next.declined.at("seabass:" + pad3) == "replaced 30000",
+                   "open pad: pad 3's mark is the recorded one");
+            World after = w;
+            after.rekordbox[0].cues = p.cuesToRekordbox[0].plan.cuesToApply;
+            const auto again = plan(after, next);
+            expect(again.conflicts.size() == 1 && again.conflicts[0].header.reasonText.find("pad 3") != std::string::npos,
+                   "open pad: pad 3 is asked again, got" + rows(again));
+        }
+    }
+
+    // SHOULD 3: rekordbox's pad 2 100 ms from where the mark says, and a
+    // memory cue 100 ms from a removed one: asked, never ticked.
+    {
+        World recorded = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hot(2, 20000)});
+        RekordboxBaseline base = baselineOf(recorded);
+        write(base, {hot(1, 5000), hot(2, 20000)}, {});
+        World nudged = cuePair({hot(1, 5000), hot(2, 10100)}, {hot(1, 5000), hot(2, 20000)});
+        const auto p = plan(nudged, base);
+        expect(p.cuesToRekordbox.empty() && p.cuesToEngine.empty() && p.conflicts.size() == 1,
+               "nudged pad: one question, got" + rows(p));
+        World exact = cuePair({hot(1, 5000), hot(2, 10000.4)}, {hot(1, 5000), hot(2, 20000)});
+        expect(broughtBackTicked(plan(exact, base)), "within a millisecond: ticked, got" + rows(plan(exact, base)));
+
+        World wm = cuePair({hot(1, 5000), mem(60000)}, {hot(1, 5000)});
+        RekordboxBaseline removed = baselineOf(wm);
+        write(removed, {hot(1, 5000)}, {});
+        World nearMem = cuePair({hot(1, 5000), mem(60100)}, {hot(1, 5000)});
+        const auto m = plan(nearMem, removed);
+        expect(m.cuesToRekordbox.empty() && m.cuesToEngine.empty() && m.conflicts.size() == 1,
+               "memory cue near a removed one: one question, got" + rows(m));
+        if (m.conflicts.size() == 1) {
+            expect(!m.conflicts[0].rekordboxChoice.empty() && !m.conflicts[0].engineChoice.empty(),
+                   "memory cue near a removed one: both answers write");
+        }
+    }
+
+    // Minor 4: both libraries hold the cue the mark names: it goes.
+    {
+        World recorded = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hot(2, 20000)});
+        RekordboxBaseline base = baselineOf(recorded);
+        write(base, {hot(1, 5000), hot(2, 20000)}, {});
+        World level = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hot(2, 10000)});
+        const auto p = plan(level, base);
+        expect(std::find(p.cueMarksSettled.begin(), p.cueMarksSettled.end(), pad2) != p.cueMarksSettled.end(),
+               "settled pad: the plan names the mark");
+        World wm = cuePair({hot(1, 5000), mem(60000)}, {hot(1, 5000)});
+        RekordboxBaseline removed = baselineOf(wm);
+        write(removed, {hot(1, 5000)}, {});
+        World levelMem = cuePair({hot(1, 5000), mem(60000)}, {hot(1, 5000), mem(60000)});
+        const auto m = plan(levelMem, removed);
+        expect(std::find(m.cueMarksSettled.begin(), m.cueMarksSettled.end(), mem60) != m.cueMarksSettled.end(),
+               "settled memory cue: the plan names the mark");
+        RekordboxBaseline next = base;
+        dropSettledCueMarks(next, {pad2});
+        expect(next.declined.count("seabass:" + pad2) == 0, "settled pad: the record drops the mark");
+    }
+
+    // Minor 5: a cue made a loop is said so; Engine's way of several pads
+    // asked writes them onto rekordbox, not only "the ones rekordbox lacks".
+    {
+        World recorded = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hotLoop(2, 10000, 14000)});
+        RekordboxBaseline base = baselineOf(recorded);
+        write(base, {hot(1, 5000), hotLoop(2, 10000, 14000)}, {});
+        const auto p = plan(recorded, base);
+        expect(p.cuesToRekordbox.size() == 1
+                   && p.cuesToRekordbox[0].header.reasonText
+                          == "rekordbox's export brought back pad 2 at 0:10.000; Seabass had made it a loop at 0:10.000",
+               "made a loop: the row says it, got" + rows(p));
+
+        World two = cuePair({hot(1, 5000), hot(2, 10000), hot(3, 30000)}, {hot(1, 5000), hot(2, 20000), hot(3, 35000)});
+        RekordboxBaseline both = baselineOf(two);
+        write(both, {hot(1, 5000), hot(2, 20000), hot(3, 35000)}, {});
+        World asked = cuePair({hot(1, 5000), hot(2, 12000), hot(3, 40000)}, {hot(1, 5000), hot(2, 20000), hot(3, 35000)});
+        const auto q = plan(asked, both);
+        expect(q.conflicts.size() == 1
+                   && q.conflicts[0].engineSide == "Keep these 2 cues in Engine DJ and write them onto rekordbox",
+               "two pads asked: Engine's button, got \"" + (q.conflicts.empty() ? std::string() : q.conflicts[0].engineSide)
+                   + "\"");
+    }
+    // 1.0 port review: settleItemOrigins drops only the origin keys it
+    // knows; a key of a newer build and a cue mark go on as they were.
+    {
+        World w = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000)});
+        RekordboxBaseline previous = baselineOf(w);
+        write(previous, {hot(1, 5000)}, {});
+        previous.declined["seabass:later:thing:" + A] = "from a newer build";
+        previous.declined["seabass-unknown:later:7"] = "also";
+        RekordboxBaseline next = baselineOf(w);
+        next.declined["seabass:later:own:" + A] = "next's own";
+        settleItemOrigins(next, &previous, {}, {}, nullptr);
+        expect(next.declined.count("seabass:later:thing:" + A) == 1
+                   && next.declined.at("seabass:later:thing:" + A) == "from a newer build",
+               "settle carries a seabass: key it does not know");
+        expect(next.declined.count("seabass-unknown:later:7") == 1, "settle carries a seabass-unknown: key it does not know");
+        expect(next.declined.count("seabass:later:own:" + A) == 1, "settle leaves next's own unknown key alone");
+        expect(next.declined.count("seabass:" + pad2) == 1, "settle carries the cue mark beside them");
+    }
+    assert(failed == 0);
+    std::cout << "cues Seabass replaced, review round 3 (#560) OK\n";
 }
 
 void testSeabassAdditions()
@@ -6930,12 +7160,23 @@ int main()
                                                 lowerKey))
                            .empty());
                 // The origin ledger records the write as Seabass's, as the
-                // save does with every write onto rekordbox.
+                // save does with every write onto rekordbox: each cue it
+                // changed; one it left as it was keeps the record's origin
+                // (#560 review round 3, SHOULD 2a).
                 auto ledgered = base;
-                assert(recordSeabassWrites(ledgered, {{"music/a.mp3", edit.plan.cuesToApply, std::nullopt}}).empty());
+                assert(recordSeabassWrites(ledgered, {{"music/a.mp3", edit.plan.cuesToApply, std::nullopt}}, {}).empty());
+                bool wroteOne = false;
                 for (const auto &cue : ledgered.findTrack("music/a.mp3")->cues) {
-                    assert(cue.origin == ValueOrigin::Seabass);
+                    const auto &was = base.findTrack("music/a.mp3")->cues;
+                    const auto same = std::find_if(was.begin(), was.end(), [&](const BaselineCue &old) {
+                        return old.cue.kind == cue.cue.kind && old.cue.hotCueNumber == cue.cue.hotCueNumber
+                            && sameCuePlace(old.cue, cue.cue, 1.0) && old.cue.comment == cue.cue.comment
+                            && old.cue.color == cue.cue.color;
+                    });
+                    assert(cue.origin == (same == was.end() ? ValueOrigin::Seabass : same->origin));
+                    wroteOne = wroteOne || same == was.end();
                 }
+                assert(wroteOne && "the write changed a cue, which is Seabass's");
                 assert(plan(after, ledgered).empty());
                 // Without a record: what Sync Cue Points decides, in the
                 // same words.
@@ -8409,6 +8650,7 @@ int main()
     testSeabassAdditions();
     testSeabassAdditionsReview();
     testSeabassReplacedCues();
+    testSeabassReplacedCuesRound3();
 
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;

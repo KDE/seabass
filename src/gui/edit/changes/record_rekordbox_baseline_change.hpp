@@ -94,6 +94,11 @@ public:
     // with these, the ones left unticked (settleLostDeletions).
     void settlesLostDeletions(std::vector<domain::DeletedTrack> leftOut) { m_leftOut = std::move(leftOut); }
 
+    // The items the page offered and the save leaves open (offered, not
+    // applied): a write onto rekordbox records no cue of theirs as
+    // Seabass's, and leaves their marks as they were (#560).
+    void leavesOpen(std::set<std::string> keys) { m_leftOpen = std::move(keys); }
+
     static QString idString();
 
     QString id() const override;
@@ -115,6 +120,7 @@ private:
     bool m_replacesRecordNotInStep = false;
     std::optional<std::vector<domain::DeletedTrack>> m_leftOut;
     std::function<std::string(const std::string &)> m_pathKeyOf;
+    std::set<std::string> m_leftOpen;
 };
 
 }  // namespace seabass::gui

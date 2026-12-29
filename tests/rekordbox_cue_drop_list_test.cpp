@@ -192,7 +192,7 @@ int main(int argc, char **argv)
         SeabassWrite write;
         write.pathKey = Key;
         write.cues = c.engine;
-        recordSeabassWrites(record, {write});
+        recordSeabassWrites(record, {write}, {});
 
         // rekordbox's export brings the old cues back.
         writer.writeHotCues(id, c.rekordboxBefore);

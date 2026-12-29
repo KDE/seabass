@@ -456,7 +456,12 @@ struct SeabassWrite
 // writes for a track the baseline does not list, which are left out: a
 // track row needs more than a write knows. Before a track's cues become
 // the written set, what the write replaced is marked (replacedCues, #560).
-std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const std::vector<SeabassWrite> &writes);
+std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const std::vector<SeabassWrite> &writes,
+                                             const std::set<std::string> &cueKeysLeft);
+
+// The marks of `cueKeys` go (#560): cues both libraries hold again as the
+// mark says rekordbox had them (EngineUpdateProposal::cueMarksSettled).
+void dropSettledCueMarks(RekordboxBaseline &record, const std::vector<std::string> &cueKeys);
 
 // The declined entry that says Seabass wrote `comment` (#108): "written "
 // and a hash of the text. It holds only while the record's comment is that

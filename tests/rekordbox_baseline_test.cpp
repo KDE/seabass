@@ -791,7 +791,8 @@ void testRecordSeabassWrites()
         b, {{One, std::vector<CuePoint>{CuePoint{CuePoint::Kind::Hot, 3, 3000.0, "", ""}}, 0},
             {Two, std::nullopt, 4},
             {Three, std::nullopt, std::nullopt, std::string("edited in Seabass")},
-            {"contents/x/none.mp3", std::vector<CuePoint>{}, std::nullopt}});
+            {"contents/x/none.mp3", std::vector<CuePoint>{}, std::nullopt}},
+        {});
     assert((unlisted == std::vector<std::string>{"contents/x/none.mp3"}));
     const auto &one = *b.findTrack(One);
     assert(one.cues.size() == 1 && one.cues[0].cue.hotCueNumber == 3 && one.cues[0].origin == ValueOrigin::Seabass);
@@ -810,7 +811,7 @@ void testRecordSeabassWrites()
     assert(seabass::domain::seabassCommentMarker("a") != seabass::domain::seabassCommentMarker("b"));
     assert(seabass::domain::seabassCommentMarker("a").rfind("written ", 0) == 0);
     RekordboxBaseline cleared = b;
-    seabass::domain::recordSeabassWrites(cleared, {{Three, std::nullopt, std::nullopt, std::string()}});
+    seabass::domain::recordSeabassWrites(cleared, {{Three, std::nullopt, std::nullopt, std::string()}}, {});
     assert(cleared.findTrack(Three)->comment.empty() && "a comment cleared is recorded cleared");
     assert(cleared.declined.at("comment:" + Three) == seabass::domain::seabassCommentMarker(""));
     std::cout << "recordSeabassWrites (cues and rating of Seabass origin, comments as written, unlisted reported) OK\n";

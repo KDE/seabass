@@ -194,7 +194,9 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         }
         domain::keepPreviousItems(next, previous ? &*previous : nullptr, keys);
         const auto writes = seabassWritesFor(m_stickRoot, after.rekordboxWrites, pathKeyOf);
-        const auto unlisted = domain::recordSeabassWrites(next, writes);
+        std::set<std::string> cuesLeft = m_leftOpen;
+        cuesLeft.insert(keys.begin(), keys.end());
+        const auto unlisted = domain::recordSeabassWrites(next, writes, cuesLeft);
 
         // As the save left export.pdb: a restore onto rekordbox rewrites it.
         const auto pdb = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());

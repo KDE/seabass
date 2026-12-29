@@ -327,7 +327,8 @@ void testGenreMarkerIsADeclinedEntry()
     const std::string t2 = written.tracks[1].pathKey;
     const auto unlisted = seabass::domain::recordSeabassWrites(
         written, {{t2, std::nullopt, std::nullopt, std::nullopt, std::string("Deep House")},
-                  {"contents/x/none.mp3", std::nullopt, std::nullopt, std::nullopt, std::string("Techno")}});
+                  {"contents/x/none.mp3", std::nullopt, std::nullopt, std::nullopt, std::string("Techno")}},
+        {});
     assert(unlisted == std::vector<std::string>{"contents/x/none.mp3"});
     const std::string key = seabass::domain::genreItemKey(t2);
     assert(key == "genre:" + t2);

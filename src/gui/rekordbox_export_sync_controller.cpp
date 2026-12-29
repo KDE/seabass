@@ -2770,6 +2770,11 @@ void RekordboxExportSyncController::stageSelected()
     // Who put each track, playlist and entry there (#559).
     domain::settleItemOrigins(next, analysis.baseline ? &*analysis.baseline : nullptr, applied, offered,
                               &analysis.engineMembers);
+    // #560: a Seabass mark both libraries settled goes.
+    domain::dropSettledCueMarks(next, analysis.proposal.cueMarksSettled);
+    std::set<std::string> leftOpen;
+    std::set_difference(offered.begin(), offered.end(), applied.begin(), applied.end(),
+                        std::inserter(leftOpen, leftOpen.end()));
     for (const auto &key : offered) {
         if (domain::parseReusedPlaylistItemKey(key)) {
             reusedIds.insert(key);
@@ -2808,6 +2813,7 @@ void RekordboxExportSyncController::stageSelected()
     auto ownRecord = std::make_unique<RecordRekordboxBaselineChange>(analysis.stickRoot, std::move(next),
                                                                      std::move(appliedBy), std::move(reusedIds));
     ownRecord->keyTracksBy(analysis.pathKeyOf);
+    ownRecord->leavesOpen(std::move(leftOpen));
     if (analysis.baseline && analysis.baseline->authorUnknown) {
         ownRecord->replacesRecordNotInStep();
     }
