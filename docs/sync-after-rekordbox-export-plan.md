@@ -644,7 +644,9 @@ What it reuses, and what it must not:
   R's cues plus c, reason "rekordbox's export dropped 2 cues Seabass had
   synced from Engine; they go back". Rekordbox origin: the DJ deleted it
   in rekordbox, so remove it from Engine, checked. Unknown: conflict.
-  Ratings the same way.
+  Ratings the same way. Where R holds another hot cue or rating than the
+  one B says Seabass wrote and E still has, it is a conflict too (#560):
+  the export may only have brought back rekordbox's old one.
 
   **Decision (2026-10-10):** an empty rekordbox pad never beats an
   Engine cue (Sebastian: "if rb has no cue and engine 1, and rb was

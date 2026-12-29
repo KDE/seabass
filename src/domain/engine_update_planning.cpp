@@ -2790,6 +2790,17 @@ private:
                                                                     "Put " + starsText(ev) + " back on rekordbox"));
                             out.conflicts.push_back(std::move(c));
                         }
+                    } else if (bv == ev && b->ratingOrigin == ValueOrigin::Seabass) {
+                        // As a cue Seabass wrote (#560): the export may have
+                        // brought back rekordbox's old rating.
+                        auto c = conflictOf(EngineUpdateReason::OriginUnknown,
+                                            "rekordbox has " + starsText(rv) + " where Seabass wrote " + starsText(bv)
+                                                + ", which " + engineName
+                                                + " still has: nothing recorded whether rekordbox changed it or an "
+                                                  "export brought back an older one");
+                        c.rekordboxChoice.emplace_back(
+                            toEngine(rv, true, EngineUpdateReason::OriginUnknown, c.rekordboxSide));
+                        out.conflicts.push_back(std::move(c));
                     } else if (bv == ev) {
                         out.metadataToEngine.push_back(toEngine(rv, true, EngineUpdateReason::RekordboxChanged,
                                                                 "rekordbox changed the rating from " + starsText(bv)
@@ -3314,6 +3325,24 @@ private:
                 continue;
             }
             if (samePad(bn, en)) {
+                const bool seabassWrote = std::any_of(bnRows.begin(), bnRows.end(), [](const BaselineCue *row) {
+                    return row->origin == ValueOrigin::Seabass;
+                });
+                if (!rn.empty() && seabassWrote) {
+                    // rekordbox's own collection never saw Seabass's cue, so
+                    // this is as likely the export bringing back the old one
+                    // as a change in rekordbox (#560): asked, never ticked.
+                    conflicting.push_back(Pending{item, EngineUpdateReason::OriginUnknown,
+                                                  "rekordbox has " + padName + " at " + places(rn)
+                                                      + " where Seabass wrote " + places(bn) + ", which " + engineName
+                                                      + " still has: nothing recorded whether rekordbox changed it "
+                                                        "or an export brought back an older one",
+                                                  "Set " + padName + " in " + engineName + " to " + places(rn)
+                                                      + ", rekordbox's position",
+                                                  "Keep " + padName + " in " + engineName + " at " + places(en)});
+                    rekordboxWay.push_back([pad, rn](Target t) { (*t.first)[pad] = rn; });
+                    continue;
+                }
                 if (!rn.empty()) {
                     tHot[pad] = rn;
                     toEngine.push_back(bn.empty() ? Pending{item, EngineUpdateReason::RekordboxAdded,

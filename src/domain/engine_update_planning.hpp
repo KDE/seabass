@@ -108,7 +108,8 @@ enum class EngineUpdateReason {
     // where the baseline records a cue there as rekordbox's own that
     // rekordbox no longer has (RekordboxRemoved). Never a conflict.
     EngineOverEmptyPad,
-    // B holds a value R lacks and nothing recorded who wrote it.
+    // B holds a value R lacks and nothing recorded who wrote it, or R holds
+    // another one than Seabass wrote (#560).
     OriginUnknown,
     // B equals R, E differs.
     EngineOwn,
