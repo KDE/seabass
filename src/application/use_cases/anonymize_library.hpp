@@ -49,6 +49,10 @@ struct AnonymizationOptions
     // may be published alongside the rest of the export.
     std::string hardware;
     std::string notes;
+
+    // Set once a person agreed that the zip already at the output goes.
+    // Otherwise an export never writes over one.
+    bool replaceExistingZip = false;
 };
 
 struct AnonymizationSummary
@@ -161,6 +165,11 @@ struct AnonymizationSummary
 class AnonymizeLibrary
 {
 public:
+    // The zip an export into `outputDir` writes.
+    static std::filesystem::path zipPathFor(const std::filesystem::path &outputDir);
+    // Whether something is there already.
+    static bool zipIsThere(const std::filesystem::path &outputDir);
+
     AnonymizationSummary execute(const std::optional<std::string> &rekordboxRoot,
                                   const std::optional<std::string> &engineRoot, const std::string &outputDir,
                                   const AnonymizationOptions &options,

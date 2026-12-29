@@ -57,6 +57,32 @@ Page {
             root.outputPath = root.proposedOutputPath();
         }
     }
+    // The path the save dialog gave: it has asked about a file that is there.
+    property string replaceAgreedFor: ""
+    // Replaced by the tests, which have no export lying about.
+    property var existingZip: function(path) { return controller.existingZip(path); }
+
+    // An export of the same name is only replaced once the person said so:
+    // the proposed name is the same all day.
+    function startExport() {
+        const existing = root.existingZip(root.outputPath);
+        if (existing.length > 0 && root.outputPath !== root.replaceAgreedFor) {
+            replaceDialog.existing = existing;
+            replaceDialog.open();
+            return;
+        }
+        root.runExport(existing.length > 0);
+    }
+    function runExport(replaceExisting) {
+        root.replaceAgreedFor = "";
+        if (root.selectedStick === null) {
+            return;
+        }
+        controller.run(root.selectedStick.hasRekordbox ? root.selectedStick.rekordboxPath : "",
+                       root.selectedStick.hasEngine ? root.selectedStick.enginePath : "",
+                       root.outputPath, root.hardwareText, notesField.text, replaceExisting);
+    }
+
     property var selectedHardware: ({})  // label -> true, for checked entries
     property string otherHardware: ""
 
@@ -119,8 +145,26 @@ Page {
         nameFilters: ["Zip archive (*.zip)"]
         onAccepted: {
             root.outputPath = appSettingsController.localPathFromUrl(selectedFile.toString());
+            root.replaceAgreedFor = root.outputPath;
             root.outputPathEdited = true;
         }
+    }
+
+    MessageDialog {
+        id: replaceDialog
+        objectName: "replaceDialog"
+        property string existing: ""
+        severity: SeabassDialog.Warning
+        destructive: true
+        title: "Replace this file?"
+        headline: replaceDialog.existing + " is there already."
+        detailText: "The new export takes its place, and what is in it now is lost. To keep it, press Cancel and "
+            + "choose another name."
+        acceptText: "Replace"
+        rejectText: "Cancel"
+        acceptObjectName: "replaceAcceptButton"
+        rejectObjectName: "replaceCancelButton"
+        onAccepted: root.runExport(true)
     }
 
     header: ToolBar {
@@ -410,10 +454,7 @@ Page {
                 Button {
                     text: "Export Library"
                     enabled: !controller.busy && root.selectedStick !== null && root.outputPath.length > 0
-                    onClicked: controller.run(
-                        root.selectedStick.hasRekordbox ? root.selectedStick.rekordboxPath : "",
-                        root.selectedStick.hasEngine ? root.selectedStick.enginePath : "",
-                        root.outputPath, root.hardwareText, notesField.text)
+                    onClicked: root.startExport()
                 }
             }
 

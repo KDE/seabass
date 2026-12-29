@@ -157,7 +157,8 @@ void printUsage()
     Console::info("           names are replaced with placeholders, artwork and detailed color");
     Console::info("           waveform data are dropped, everything else (BPM/key/cues/ratings/");
     Console::info("           play counts/playlist structure) is kept as-is. Never sends anything");
-    Console::info("           anywhere, only ever writes to DIR. Useful for building a realistic,");
+    Console::info("           anywhere, only ever writes DIR.zip, and never over one that is");
+    Console::info("           there already. Useful for building a realistic,");
     Console::info("           privacy-safe test dataset, whether for this project's own test suite");
     Console::info("           or to send to its maintainer (see the notice this command prints).");
     Console::info("");

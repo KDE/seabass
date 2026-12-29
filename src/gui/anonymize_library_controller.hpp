@@ -67,7 +67,10 @@ public:
     // rekordboxPath/enginePath: empty means "skip this catalog" (same as
     // omitting --rekordbox/--engine on seabass-cli anonymize).
     Q_INVOKABLE void run(const QString &rekordboxPath, const QString &enginePath, const QString &outPath,
-                          const QString &hardware, const QString &notes);
+                          const QString &hardware, const QString &notes, bool replaceExisting = false);
+    // The file that is already where run() with `outPath` would write its
+    // zip, or empty: asked before that one is replaced.
+    Q_INVOKABLE QString existingZip(const QString &outPath) const;
 
 signals:
     void busyChanged();

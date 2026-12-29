@@ -543,6 +543,19 @@ int main()
         fs::create_directories(emptyDir);
         auto ok = useCase.execute(seabass::pathToUtf8(rekordboxSource), seabass::pathToUtf8(engineSource), seabass::pathToUtf8(emptyDir), options);
         assert(ok.outputError.empty());
+
+        // The zip that is there now is another export's: a second one under
+        // the same name leaves it, unless the person agreed.
+        const fs::path zip = root / "out_empty.zip";
+        assert(AnonymizeLibrary::zipIsThere(emptyDir) && AnonymizeLibrary::zipPathFor(emptyDir) == zip);
+        writeFile(zip, "an earlier export");
+        auto again = useCase.execute(seabass::pathToUtf8(rekordboxSource), seabass::pathToUtf8(engineSource), seabass::pathToUtf8(emptyDir), options);
+        assert(!again.succeeded() && again.outputError.find("is there already") != std::string::npos);
+        assert(fs::file_size(zip) == std::string("an earlier export").size() && !fs::exists(emptyDir));
+        AnonymizationOptions replacing = options;
+        replacing.replaceExistingZip = true;
+        auto replaced = useCase.execute(seabass::pathToUtf8(rekordboxSource), seabass::pathToUtf8(engineSource), seabass::pathToUtf8(emptyDir), replacing);
+        assert(replaced.succeeded() && replaced.finalZipBytes > 100);
         std::cout << "case: an existing non-empty output directory is refused, an empty one accepted OK\n";
     }
 
