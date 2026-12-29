@@ -548,6 +548,21 @@ void testDeletedPlaylistLeftOpen()
     };
     const RekordboxBaseline open = next({});
     assert(open.findTrack(One) && open.findPlaylist(12) && (open.findPlaylist(12)->members == Members{Two, One}));
+    // Put back by the save itself, after the page settled who added what:
+    // that comes back with the tracks. So too where the id is a folder by now.
+    setItemOrigins(in.previous, {{seabass::domain::memberItemKey(12, One), ItemOrigin::Seabass}, {seabass::domain::memberItemKey(12, Two), ItemOrigin::Unknown}});
+    for (const bool folder : {false, true}) {
+        RekordboxBaseline stopped = in.previous;
+        std::erase_if(stopped.playlists, [](const seabass::domain::BaselinePlaylist &playlist) { return playlist.id == 12; });
+        if (folder) {
+            stopped.playlists.push_back(seabass::domain::BaselinePlaylist{12, 0, true, "Folder", {}});
+        }
+        std::erase_if(stopped.declined, [](const auto &entry) { return seabass::domain::isItemOriginKey(entry.first); });
+        keepPreviousItems(stopped, &in.previous, {"playlist:12"});
+        assert(stopped.findPlaylist(12) && !stopped.findPlaylist(12)->folder);
+        assert(itemOrigin(stopped, seabass::domain::memberItemKey(12, One)) == ItemOrigin::Seabass);
+        assert(itemOrigin(stopped, seabass::domain::memberItemKey(12, Two)) == ItemOrigin::Unknown);
+    }
     const RekordboxBaseline removed = next({"track:" + One});
     assert(!removed.findTrack(One) && removed.findPlaylist(12) && removed.findPlaylist(12)->members == Members{Two});
     std::cout << "a deleted playlist left open keeps its tracks in the record (#570) OK\n";

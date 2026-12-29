@@ -2106,6 +2106,16 @@ void testSeabassAdditionsReview()
                         : "rekordbox no longer has this playlist, and Seabass can't tell whether 2 of the tracks in it "
                           "were put there in rekordbox or in Seabass.",
                     what);
+        // Answered, and the save stopped before the delete: the same question.
+        const std::set<std::string> answered{"playlist:1"};
+        RekordboxBaseline stopped = nextBaseline(&base, w.rekordbox, w.rekordboxPlaylists, 15132, answered, answered, {},
+                                                 stickRelative, lowerKey);
+        settleItemOrigins(stopped, &base, answered, answered, nullptr);
+        keepPreviousItems(stopped, &base, answered);
+        const auto again = plan(w, stopped);
+        expectAdditions(again.playlistsToDelete.empty(), what + ", the save stopped: no plain delete");
+        expectAsked(again, "playlist:1", p.conflicts.empty() ? "" : p.conflicts[0].header.reasonText,
+                    what + ", the save stopped");
     }
     // MUST 2 under a reused id: the old playlist's entry was Seabass's.
     {

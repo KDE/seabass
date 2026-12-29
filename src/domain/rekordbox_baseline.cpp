@@ -1836,6 +1836,15 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
         if (structureKind(key.kind)) {
             wasThere.emplace_back(text, present(next, key));
         }
+        // A playlist put back brings its entries along.
+        const BaselinePlaylist *before =
+            key.kind == ItemKey::Kind::Playlist ? recordedPlaylist(previous, key.playlistId, otherItem) : nullptr;
+        const BaselinePlaylist *now = before ? next.findPlaylist(key.playlistId) : nullptr;
+        if (before && (!now || now->folder != before->folder)) {
+            for (const std::string &member : before->members) {
+                wasThere.emplace_back(memberItemKey(key.playlistId, member), false);
+            }
+        }
     }
     for (const auto &[key, text] : parsed) {
         switch (key.kind) {
