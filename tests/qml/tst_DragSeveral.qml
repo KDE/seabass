@@ -70,6 +70,8 @@ TestCase {
                 staged = true;
                 pendingChanged();
             }
+            function isPlaylistStaged(playlist) { return false; }
+            function isNewPlaylistStaged(name) { return newPlaylists.indexOf(name) >= 0; }
             function isAdditionStaged(playlist, filePath) {
                 return staged && added.indexOf(playlist + "|" + filePath) >= 0;
             }
@@ -319,7 +321,8 @@ TestCase {
         drag(next, target);
         compare(label.visible, false);
         drop(next, target);
-        choose(t, "dropCancelButton");
+        compare(t.card.confirming, true);
+        t.card.close();
     }
 
     function test_escapeKeepsTheSelection() {
@@ -478,13 +481,16 @@ TestCase {
         t.sidebar.springLoadDelay = 100;
         drag(row, playlistRow(t, "Some"));
         tryCompare(t.page, "shownPlaylist", "Some");
+        const hint = findChild(t.card, "dragHint");
+        compare(hint.text, "Opened \"Some\": drop to add them at its end");
         t.sidebar.springLoadDelay = 60000;
         // The row it began on is gone with its list: by the scene.
         const p = t.list.mapToItem(testCase, t.list.width / 2, t.list.height / 2);
         for (let i = 4; i >= 0; --i) {
             mouseMove(testCase, p.x + 6 * i, p.y + 3 * i, 0, Qt.LeftButton);
         }
-        compare(findChild(t.card, "dragHint").text, "Drop to add at the end of \"Some\"");
+        // The drop areas hear of a move only once the events are handled.
+        tryCompare(hint, "text", "Drop to add at the end of \"Some\"");
         mouseRelease(testCase, p.x, p.y, Qt.LeftButton);
         compare(t.card.confirming, true);
         compare(t.card.targetPlaylist, "Some");

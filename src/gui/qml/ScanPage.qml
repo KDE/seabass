@@ -9531,10 +9531,14 @@ Page {
         // wears the outline too); over a place in the list that would
         // move the track, the gap is the sign.
         // A playlist the drag opened says so until the gap takes over.
+        // Several that it lacks get no place in it, only its end.
+        readonly property string openedHint: (trackDrag.several && trackDrag.missingFrom(root.springOpened).length > 0
+            ? qsTr("Opened \"%1\": drop to add them at its end")
+            : qsTr("Opened \"%1\": drop it where it goes")).arg(root.springOpened)
         hint: trackDrag.confirming ? ""
             : playlistSidebarList.hoveredDropTarget.length > 0
             ? (playlistSidebarList.hoveredDropTarget === root.springOpened
-               ? qsTr("Opened \"%1\": drop it where it goes").arg(root.springOpened)
+               ? trackDrag.openedHint
                : trackDrag.missingFrom(playlistSidebarList.hoveredDropTarget).length === 0
                ? qsTr("Already in \"%1\"").arg(playlistSidebarList.hoveredDropTarget)
                : qsTr("Drop to add to \"%1\"").arg(playlistSidebarList.hoveredDropTarget))
@@ -9543,7 +9547,7 @@ Page {
             : dropGap.gapIndex < 0 && dropGap.hovering && dropGap.applies && dropGap.toIndexFor(dropGap.pending) >= 0
             ? (dropGap.addsTrack ? qsTr("Hold to add it here") : qsTr("Hold to move it here"))
             : dropGap.gapIndex < 0 && root.springOpened.length > 0
-            ? qsTr("Opened \"%1\": drop it where it goes").arg(root.springOpened) : ""
+            ? trackDrag.openedHint : ""
         dimmed: dropGap.gapIndex >= 0
         leavesPlaylist: (playlist, filePath) => root.playlistEditController.isRemovalStaged(playlist, filePath) === true
             && root.leavesPlaylist(playlist, filePath)
