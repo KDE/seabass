@@ -4931,9 +4931,16 @@ private:
             // (or gets) in rekordbox, which the pad-by-pad record does not
             // know, and Sync's rules do not know the record. Such a track
             // is held out here unless Sync Cue Points has nothing to do.
-            if (b && engineHoldsLoopBesideHotCue(*e)) {
+            // Recorded without any cue but one at 0:00, as after a save that
+            // left them open (#570), there is none rekordbox deleted: offered
+            // as without a record.
+            const bool loopBesideHotCue = engineHoldsLoopBesideHotCue(*e);
+            const bool cuesRecorded = b && std::any_of(b->cues.begin(), b->cues.end(), [](const BaselineCue &cue) {
+                return !isJunkCue(cue.cue);
+            });
+            if (loopBesideHotCue && cuesRecorded) {
                 holdOutLoopBesideHotCue(key, *r, *e, *b);
-            } else if (b) {
+            } else if (b && !loopBesideHotCue) {
                 planTrackCues(key, *r, *e, *b);
             } else {
                 planTrackCuesWithoutBaseline(key, *r, *e);
@@ -5054,7 +5061,7 @@ private:
         out.engineOwnKept.push_back(std::move(kept));
     }
 
-    // No record of the track: exactly what Sync Cue Points decides for the
+    // No record of the track's cues: exactly what Sync Cue Points decides for the
     // pair (SyncPlanner::plan), so the first run is that page's behaviour.
     void planTrackCuesWithoutBaseline(const std::string &key, const Track &r, const Track &e)
     {
@@ -5067,6 +5074,8 @@ private:
             return;  // nothing to name it by; cannot happen with cues on either side
         }
         const std::string engineName = catalogDisplayName("engine");
+        const std::string opening = base && base->findTrack(key) ? "No cue points of this track are on record: "
+                                                                 : noRecordOpening();
         // Where an Engine loop beside a hot cue goes in rekordbox (#516):
         // Sync Cue Points shows it beside the row, this page in the row.
         // Only where rekordbox is written: a row onto Engine moves nothing.
@@ -5128,9 +5137,9 @@ private:
             return;
         }
         CueEdit edit{cueHeader(items, true, false, EngineUpdateReason::NoBaselineCues,
-                               ontoEngine ? noRecordOpening() + "rekordbox's cues go to " + engineName
+                               ontoEngine ? opening + "rekordbox's cues go to " + engineName
                                        + ", as Sync Cue Points decides"
-                                          : withPadNote(noRecordOpening() + engineName
+                                          : withPadNote(opening + engineName
                                                         + "'s cues go to rekordbox, as Sync Cue Points decides")),
                      plan, key};
         (ontoEngine ? out.cuesToEngine : out.cuesToRekordbox).push_back(std::move(edit));

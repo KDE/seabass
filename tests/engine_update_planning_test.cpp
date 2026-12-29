@@ -1722,7 +1722,16 @@ void testLeftOpenWithoutARecord()
         w.rekordbox[0].cues = {hot(1, 5000)};
         add("a hot cue Engine lacks", w);
         w.engine[0].cues = {hot(1, 40000)};
-        add("two hot cues on one pad", std::move(w));
+        add("two hot cues on one pad", w);
+        CuePoint loop = hot(1, 60000);
+        loop.isLoop = true;
+        loop.loopEndMs = 62000;
+        w.engine[0].cues = {hot(1, 5000), loop};
+        add("a hot cue and a loop on one of Engine's pads", w);
+        CuePoint start;
+        start.kind = CuePoint::Kind::Memory;
+        w.rekordbox[0].cues = {start};
+        add("a hot cue and a loop on one of Engine's pads, a cue at 0:00 in rekordbox", std::move(w));
     }
     add("a new playlist", listed("P", {Same, Also}, "", {}));
     add("a track only rekordbox has in the playlist", listed("P", {Same, Also}, "P", {Same}));
