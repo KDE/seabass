@@ -405,6 +405,53 @@ void putBackWaitAtPace(const fs::path &root)
           "loop 3, condition 3: the replace's own question asks afresh, and may go on");
 }
 
+// On a busy computer, what this is for, a question can itself take 200 ms.
+// The held answer is kept for 200 ms from when it came, not from when it
+// was asked: counted from the asking it would be used up on arrival, and
+// every look would ask again.
+void slowQuestions(const fs::path &root)
+{
+    FakeClock clock;
+    QuestionPace pace;
+    int asked = 0;
+    const auto slowAsk = [&] {
+        ++asked;
+        clock.now += 200ms;  // the question takes 200 ms
+        return true;
+    };
+    int fromMemory = 0;
+    for (int i = 0; i < 12; ++i) {
+        pace.held("m.db", slowAsk);
+        fromMemory += pace.lastFromMemory() ? 1 : 0;
+        clock.now += 25ms;
+    }
+    // Asked at 0 (the answer at 200), kept at 225 to 375, asked at 400 (the
+    // answer at 600), kept at 625 to 675. Counted from the asking, every look
+    // asks.
+    check(asked == 2 && fromMemory == 10, "slow questions: a held answer is kept from when it came, asked "
+                                             + std::to_string(asked) + " times in 12 looks, " + std::to_string(fromMemory)
+                                             + " from memory");
+    // The same for the whole answer (contentSince()'s): asked again right
+    // after a slow one, as the second look of SinceLooked::ask() does, it is
+    // not asked twice.
+    const fs::path db = root / "slow" / "m.db";
+    write(db, "a library");
+    Library library({{pathToUtf8(db), clock.now + 1h}});
+    whoHasOpenForTesting() = [&library](const std::string &path) -> std::optional<FileHolders> {
+        if (path != library[0].path) {
+            return std::nullopt;
+        }
+        ++library[0].asked;
+        paceClockForTesting().sleepFor(200ms);  // the question takes 200 ms
+        return FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
+    };
+    QuestionPace whole;
+    whole.holders(pathToUtf8(db));
+    const FileHolders again = whole.holders(pathToUtf8(db));
+    check(library[0].asked == 1 && again.answer == FileHolders::Answer::Others && whole.lastFromMemory(),
+          "slow questions: the second look right after a slow answer keeps it (" + std::to_string(library[0].asked) + " asked)");
+}
+
 #if !defined(_WIN32)
 // Off Windows nobody is ever found holding a file (whoHasOpen() answers
 // Nobody), so nothing is taken from an earlier answer: every pass asks, and
@@ -447,6 +494,7 @@ int main()
     contentSinceAtPace(root);
     contentSinceWithoutPace(root);
     putBackWaitAtPace(root);
+    slowQuestions(root);
 #if !defined(_WIN32)
     outsideWindowsUnchanged(root);
 #endif

@@ -56,7 +56,8 @@ inline void paceSleep(std::chrono::milliseconds pause)
 //
 // The first question about a file is asked at once. A file found held is
 // taken as still held, without asking, until Every has passed since that
-// question: the loop waits on, and goes on with its other work at its own
+// answer came (not since it was asked: on a busy computer a question can
+// take that long by itself): the loop waits on, and goes on with its other work at its own
 // pace. A file found free is never taken as free again: whatever a loop does
 // because nobody has the file rests on a question of that same pass. Off
 // Windows nobody is ever found holding a file (whoHasOpen()), so nothing is
@@ -79,7 +80,9 @@ public:
         m_lastFromMemory = false;
         const bool held = ask();
         if (held) {
-            m_heldAt[path] = now;
+            // From when the answer came: a question can itself take that long
+            // on a busy computer.
+            m_heldAt[path] = paceNow();
         } else {
             forget(path);
         }
@@ -107,7 +110,7 @@ public:
         m_lastFromMemory = false;
         FileHolders told = whoHasOpen(path);
         if (told.answer == FileHolders::Answer::Others) {
-            m_told[path] = {now, told};
+            m_told[path] = {paceNow(), told};  // from when it came, as above
         } else {
             forget(path);
         }

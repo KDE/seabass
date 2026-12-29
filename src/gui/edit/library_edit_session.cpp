@@ -1948,6 +1948,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                         }
                         return found;
                     });
+                    if (!held || missing) {
+                        // Found free, or the stick on its way out: a later
+                        // holder is named as itself (#541).
+                        namesOf.erase(file);
+                    }
                     if (held) {
                         waitedForFile = true;
                         lookUpAgain = true;
@@ -1963,7 +1968,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                         } else {
                             heldBy = infrastructure::holderName(infrastructure::whoHasOpen(file));
                         }
-                        namesOf[file] = heldBy;
+                        // Not one asked while the stick is away: nobody has
+                        // the file then.
+                        if (!missing) {
+                            namesOf[file] = heldBy;
+                        }
                         return pathToUtf8(path.filename());
                     }
                 }
