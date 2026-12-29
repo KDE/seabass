@@ -576,7 +576,8 @@ public:
         return m_views.listed(open, filter);
     }
     // One of them: {name, depth, folder, count, thumbnail, readOnlyText,
-    // orderName}; count is of the tracks, or of the names in a folder. {} for a key there is no more.
+    // orderName}; count is of the tracks, or of the names in a folder. {} for
+    // a key there is no more.
     Q_INVOKABLE QVariantMap viewRow(const QString &key) const;
     // The key the view has now (TrackViews::current()), "" for none.
     Q_INVOKABLE QString currentView(const QString &key) const { return m_views.current(key); }

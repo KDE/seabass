@@ -147,6 +147,7 @@ Page {
         // failed one) leaves no reveal for a later rescan to act on.
         onBusyChanged: {
             if (!scanController.busy) {
+                root.showListLeft();
                 // The rows and the playlist are the new read's now, or the
                 // read failed: either way the selection is judged by what
                 // is listed (rescan() holds it).
@@ -154,6 +155,7 @@ Page {
                 root.playlistToReveal = "";
                 root.summaryPageToKeep = null;
                 root.viewToKeep = "";
+                root.listLeft = null;
                 root.playlistToKeep = null;
             }
         }
@@ -164,6 +166,7 @@ Page {
             if (!root.keepView() && !root.keepSummaryPage()) {
                 root.restoreSelectedPlaylist(true);
             }
+            root.listLeft = null;
             // The playlist menu's Restore original analysis is right the
             // first time it opens.
             root.originalAnalysisController.warmKeptCounts(root.rekordboxPath, root.enginePath);
@@ -285,12 +288,34 @@ Page {
     // read only as a folder's tracks are; shownPlaylist is empty meanwhile.
     property string shownView: ""
     readonly property bool viewShown: root.shownView.length > 0
-    readonly property string viewLabel: root.viewShown && scanController.viewsRevision >= 0
-        ? (scanController.viewRow(root.shownView).name ?? "") : ""
-    readonly property string viewReadOnlyText: qsTr("Seabass makes this list from the tags of the tracks, so it cannot be changed here. The tracks themselves can, and they can be dragged onto a playlist.")
+    readonly property var viewInfo: root.viewShown && scanController.viewsRevision >= 0
+        ? scanController.viewRow(root.shownView) : ({})
+    readonly property string viewLabel: root.viewInfo.name ?? ""
     // The view shown when the stick was asked to be read again, shown again
     // if the new list still has it; dropped as summaryPageToKeep is.
     property string viewToKeep: ""
+    // The playlist or the folder's list shown when the stick was asked to be
+    // read again, as {playlist, folder, playlists}: shown again when that
+    // read fails or is cancelled, as its rows are listed still. null for
+    // none, and once the names of a new list are in or another is picked.
+    property var listLeft: null
+    // A read of the stick ended without a list: what was shown before it.
+    function showListLeft() {
+        const left = root.listLeft;
+        const view = scanController.currentView(root.viewToKeep);
+        if (view.length > 0) {
+            root.showView(view);
+        } else if (root.summaryPageToKeep !== null && root.keepSummaryPage()) {
+            return;
+        } else if (left !== null && left.folder.length > 0) {
+            root.showFolder(left.folder, left.playlists);
+            root.loadFolderTracks();
+        } else if (left !== null) {
+            const index = scanController.playlistNames.indexOf(left.playlist);
+            const listed = index >= 0 || root.newPlaylistNames.indexOf(left.playlist) >= 0;
+            root.selectPlaylist(index >= 0 ? index + 1 : listed ? -1 : 0, listed ? left.playlist : "", false);
+        }
+    }
     function showView(key) {
         const fromRecordings = root.showingRecordings;
         // First of all: the selection is not judged by "All tracks" on the way.
@@ -301,6 +326,7 @@ Page {
         root.summaryPlaylist = "";
         root.summaryPageToKeep = null;
         root.viewToKeep = "";
+        root.listLeft = null;
         root.forgetFolder();
         scanController.showView(key);
         if (fromRecordings && !scanController.busy) {
@@ -315,10 +341,10 @@ Page {
             return root.viewShown;
         }
         // Picked while the stick is read, or before that.
-        const key = root.viewShown ? root.shownView : root.viewToKeep;
+        const key = scanController.currentView(root.viewShown ? root.shownView : root.viewToKeep);
         root.viewToKeep = "";
         // A playlist the save just made is shown instead, as from any list.
-        if (key.length === 0 || scanController.viewRow(key).name === undefined
+        if (key.length === 0
                 || (root.playlistToReveal.length > 0
                     && scanController.playlistNames.indexOf(root.playlistToReveal) >= 0)) {
             root.shownView = "";
@@ -593,6 +619,7 @@ Page {
         root.shownView = "";
         root.summaryPageToKeep = null;
         root.viewToKeep = "";
+        root.listLeft = null;
         root.shownFolderPlaylists = playlists;
         root.folderTracksLoaded = false;
         root.folderRowsListed = false;
@@ -613,6 +640,7 @@ Page {
     function leaveFolder() {
         root.shownView = "";
         root.viewToKeep = "";
+        root.listLeft = null;
         root.forgetFolder();
     }
     function forgetFolder() {
@@ -6391,7 +6419,7 @@ Page {
     // name it.
     readonly property string unsortedOrderName: root.showingRecordings
         ? "the playlist's own order, then the newest recording first"
-        : root.viewShown ? "album by album, in the order of the files"
+        : root.viewShown ? (root.viewInfo.orderName ?? "")
         : root.shownPlaylist.length > 0 ? "the playlist's own order" : "the library's own order"
     readonly property bool sortedByColumn: root.columnSortKeys.indexOf(root.sortField) >= 0
 
@@ -6502,11 +6530,16 @@ Page {
         // The summary page comes back when the new list still has what it shows.
         root.summaryPageToKeep = root.heldSummaryPage();
         const view = root.viewShown ? root.shownView : root.viewToKeep;
+        const left = root.folderListShown || root.shownPlaylist.length > 0
+            ? {playlist: root.shownPlaylist, folder: root.folderListShown ? root.shownFolder : "",
+               playlists: root.shownFolderPlaylists}
+            : root.listLeft;
         selectedPlaylistIndex = 0;
         root.shownPlaylist = "";
         root.summaryPlaylist = "";
         root.leaveFolder();
         root.viewToKeep = view;
+        root.listLeft = left;
         // Until the scan is done the list still holds the OLD library's
         // rows. A queue offered now would put this library's name on
         // them, and a track ending meanwhile would load the old
@@ -7638,7 +7671,8 @@ Page {
                     shownFolder: root.shownFolder
                     shownView: root.shownView
                     onViewPicked: key => root.showView(key)
-                    tracksDragged: root.dragging || trackDrag.confirming
+                    // One reading of the phase: between two, the drag seems over.
+                    tracksDragged: trackDrag.phase === "dragging" || trackDrag.phase === "confirming"
                     onFolderPicked: (path, playlists) => root.showFolder(path, playlists)
                     onPlaylistPageRequested: (index, name) => root.showPlaylistPage(index, name)
                     onFolderPageRequested: (path, playlists) => root.showFolder(path, playlists)
@@ -7762,7 +7796,7 @@ Page {
                 Rectangle {
                     id: folderReadOnlyBadge
                     objectName: "folderReadOnlyBadge"
-                    readonly property string tipText: root.viewShown ? root.viewReadOnlyText : root.folderReadOnlyText
+                    readonly property string tipText: root.viewShown ? (root.viewInfo.readOnlyText ?? "") : root.folderReadOnlyText
                     implicitWidth: badgeLabel.implicitWidth + 2 * Theme.rowSpacing
                     implicitHeight: badgeLabel.implicitHeight + Theme.tightSpacing
                     radius: height / 2

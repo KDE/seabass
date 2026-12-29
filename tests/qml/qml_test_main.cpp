@@ -126,6 +126,9 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QWheelEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QPointer>
 #include <djinterop/djinterop.hpp>
 #include <djinterop/engine/v3/beat_data_blob.hpp>
 #include <djinterop/engine/v3/overview_waveform_data_blob.hpp>
@@ -4563,8 +4566,54 @@ public:
         return seabass::gui::AsyncWorkers::instance().waitForAll(std::chrono::milliseconds(QmlWaitMs)) && global;
     }
 
+    // Files dragged in from the computer, as the window system hands them to
+    // the window: held at the middle of `over`, or at `y` of it. QML's own
+    // Drag carries no URLs inside a window.
+    Q_INVOKABLE bool holdFiles(QQuickItem *over, const QStringList &files, qreal y = -1)
+    {
+        if (over == nullptr || over->window() == nullptr) {
+            return false;
+        }
+        const QPointF at = over->mapToScene(QPointF(over->width() / 2, y < 0 ? over->height() / 2 : y));
+        if (m_filesOver.isNull()) {
+            m_filesOver = over->window();
+            m_files = std::make_unique<QMimeData>();
+            QList<QUrl> urls;
+            for (const QString &file : files) {
+                urls << QUrl(file);
+            }
+            m_files->setUrls(urls);
+            QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, m_files.get(), Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(m_filesOver, &enter);
+        }
+        m_filesAt = at;
+        QDragMoveEvent move(at.toPoint(), Qt::CopyAction, m_files.get(), Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(m_filesOver, &move);
+        return move.isAccepted();
+    }
+    // Let go where they are held: whether anything took them.
+    Q_INVOKABLE bool letGoOfFiles()
+    {
+        if (m_filesOver.isNull()) {
+            return false;
+        }
+        QDropEvent drop(m_filesAt, Qt::CopyAction, m_files.get(), Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(m_filesOver, &drop);
+        m_filesOver.clear();
+        return drop.isAccepted();
+    }
+    Q_INVOKABLE void takeFilesAway()
+    {
+        if (!m_filesOver.isNull()) {
+            QDragLeaveEvent leave;
+            QCoreApplication::sendEvent(m_filesOver, &leave);
+            m_filesOver.clear();
+        }
+    }
+
     Q_INVOKABLE void restore()
     {
+        takeFilesAway();
         releaseCues();
         releaseRecordingDeletes();
         restoreKeeps();
@@ -4637,6 +4686,9 @@ public:
 
 private:
     std::string m_refusedPdb;
+    QPointer<QQuickWindow> m_filesOver;
+    std::unique_ptr<QMimeData> m_files;
+    QPointF m_filesAt;
 };
 
 // An SDL virtual joystick for tst_GameView, attached from outside the game

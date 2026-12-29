@@ -101,6 +101,45 @@ ListView {
     // the names fold away, as none of them takes it and the playlists that do
     // are below them. They, and the place in them, are back afterwards.
     property bool tracksDragged: false
+    // The same for files dragged in from the computer. A rebuilt list lets go
+    // of the drag until the pointer moves again, so it is over only when
+    // nothing here has held it for a while, or at the drop.
+    property bool filesDragged: false
+    property var fileRow: null
+    readonly property bool filesOver: root.fileRow !== null || edgeScrollDown.containsDrag || edgeScrollUp.containsDrag
+        || (newPlaylistFileDropArea.containsDrag && newPlaylistFileDropArea.holdsFiles)
+    onFilesOverChanged: {
+        if (root.filesOver) {
+            fileDragEnd.stop();
+            // Not inside the drag's own event: folding replaces the rows.
+            Qt.callLater(root.noteFilesOver);
+        } else {
+            fileDragEnd.interval = 2000;
+            fileDragEnd.restart();
+        }
+    }
+    function noteFilesOver() {
+        if (root.filesOver) {
+            fileDragEnd.stop();
+            root.filesDragged = true;
+        }
+    }
+    function noteFileRow(row, held) {
+        if (held) {
+            root.fileRow = row;
+        } else if (root.fileRow === row) {
+            root.fileRow = null;
+        }
+    }
+    function noteFilesLetGo() {
+        fileDragEnd.interval = 1;
+        fileDragEnd.restart();
+    }
+    Timer {
+        id: fileDragEnd
+        onTriggered: root.filesDragged = false
+    }
+    readonly property bool foldsViews: root.tracksDragged || root.filesDragged
     property bool viewsFolded: false
     property real unfoldedY: 0
     readonly property bool listsViews: typeof root.scanController.viewsListed === "function"
@@ -111,6 +150,17 @@ ListView {
     }
     function isViewOpen(key) {
         return root.filtering || (!root.viewsFolded && root.openViews.indexOf(key) >= 0);
+    }
+    // Whether a point of the list's viewport is over a view's row.
+    function overAView(x, y) {
+        const at = root.indexAt(x, y + root.contentY);
+        return at >= 0 && root.isViewKey(root.model[at]);
+    }
+    // The covers of a list are the last read's.
+    property int viewsRead: 0
+    Connections {
+        target: root.listsViews ? root.scanController : null
+        function onPlaylistNamesChanged() { ++root.viewsRead; }
     }
     // Whether the view `key` is inside the folder of views `folder`.
     function viewIsIn(key, folder) {
@@ -133,8 +183,8 @@ ListView {
             root.openViews = others.filter(k => row.depth > 0 || k.includes("\u001f")).concat([key]);
         }
     }
-    onTracksDraggedChanged: {
-        if (root.tracksDragged) {
+    onFoldsViewsChanged: {
+        if (root.foldsViews) {
             if (root.filtering || root.openViews.length === 0 || root.viewsFolded) {
                 return;
             }
@@ -260,9 +310,25 @@ ListView {
         z: -1
         enabled: root.canCreate && (root.fileDropsEnabled || root.trackDropsEnabled)
         keys: ["text/uri-list", "seabass/track"]
-        onEntered: drag => { drag.accepted = root.takesThisDrag(drag); }
+        // Files and not a track: what is held here now.
+        property bool holdsFiles: false
+        onEntered: drag => {
+            holdsFiles = drag.hasUrls;
+            drag.accepted = root.takesThisDrag(drag);
+        }
+        // A view takes no files: not for itself, and not for a new playlist.
+        onPositionChanged: drag => {
+            if (drag.hasUrls) {
+                drag.accepted = !root.overAView(drag.x, drag.y);
+            }
+        }
         onDropped: drop => {
             if (drop.hasUrls) {
+                root.noteFilesLetGo();
+                if (root.overAView(drop.x, drop.y)) {
+                    drop.accepted = false;
+                    return;
+                }
                 drop.accept(Qt.CopyAction);
                 root.filesDroppedForNew(drop.urls);
             } else if (!root.overARow(drop.x, drop.y)) {
@@ -1359,7 +1425,7 @@ ListView {
         required property string modelData
         // What the row is of the views, null for every other row.
         readonly property bool isView: root.isViewKey(modelData)
-        readonly property var view: isView && root.scanController.viewsRevision >= 0
+        readonly property var view: isView && root.scanController.viewsRevision >= 0 && root.viewsRead >= 0
             ? root.scanController.viewRow(modelData) : null
         name: isView ? (view?.name ?? "") : modelData
         // The tree row the path is, none for a fixed row or a staged new
@@ -1496,6 +1562,7 @@ ListView {
                 root.rowHeld = false;
             }
             root.noteSummaryHover(this, false);
+            root.noteFileRow(this, false);
         }
         // The index the page gets is the playlist's place among the
         // stick's (plus one for "All tracks"), whatever rows the list has
@@ -1512,7 +1579,11 @@ ListView {
         // Files go into a playlist, or into none ("All tracks"); a fixed
         // row that is no playlist takes none.
         acceptsFileDrop: root.fileDropsEnabled && !pendingDelete && (isAll || hasPlaylist)
-        onFilesDropped: urls => root.filesDropped(isAll ? "" : playlist, urls, treeIndex)
+        onFilesDropped: urls => {
+            root.noteFilesLetGo();
+            root.filesDropped(isAll ? "" : playlist, urls, treeIndex);
+        }
+        onFileDropTargetChanged: root.noteFileRow(this, fileDropTarget)
         onContextRequested: {
             // Nothing of a view is renamed, deleted or taken back.
             if (isView) {

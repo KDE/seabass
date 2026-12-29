@@ -33,6 +33,20 @@ TestCase {
         ScanController {}
     }
     Component {
+        id: listComponent
+        PlaylistListView {
+            width: 300
+            height: 500
+            canCreate: true
+            trackDropsEnabled: true
+            fileDropsEnabled: true
+        }
+    }
+    Component {
+        id: spyComponent
+        SignalSpy {}
+    }
+    Component {
         id: fakeEditsComponent
         QtObject {
             id: fake
@@ -86,9 +100,9 @@ TestCase {
         mouseMove(testCase, testCase.width - 1, testCase.height - 1);
     }
 
-    function makePage(trackCount) {
+    function makePage(trackCount, morePlaylists) {
         const count = trackCount ?? 6;
-        browseFixture.holdCues(count, false, true, "", "Some@0-1");
+        browseFixture.holdCues(count, false, true, "", "Some@0-1" + (morePlaylists ?? ""));
         const page = createTemporaryObject(pageComponent, testCase, {
             width: 1000, height: 660, stickLabel: "TESTSTICK",
             rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "/nonexistent/TESTSTICK/Engine Library",
@@ -218,6 +232,7 @@ TestCase {
         compare(t.sidebar.currentIndex, t.sidebar.model.indexOf(t.page.shownView));
         verify(t.badge.visible, "said to be read only");
         verify(t.badge.tipText.indexOf("cannot be changed here") > 0);
+        compare(t.page.unsortedOrderName, "album by album, in the order of the files");
         // Closed over it, the folder says where it is.
         clickSidebar(t, "Albums");
         verify(sidebarRow(t, "Albums").quietCurrent);
@@ -363,6 +378,7 @@ TestCase {
         tryCompare(t.list, "count", 3);
         clickTrack(t, 0);
         clickTrack(t, 1, Qt.LeftButton, Qt.ShiftModifier);
+        const folds = createTemporaryObject(spyComponent, testCase, {target: t.sidebar, signalName: "viewsFoldedChanged"});
         const row = trackRow(t, 0);
         lift(row);
         compare(t.page.dragging, true);
@@ -371,6 +387,8 @@ TestCase {
         moveOver(row, target);
         dropOn(row, target);
         compare(t.card.confirming, true);
+        compare(folds.count, 1, "folded still, and never open in between");
+        compare(t.sidebar.viewsFolded, true);
         compare(findChild(t.card, "dropMoveButton").visible, false, "there is no playlist to move out of");
         const add = findChild(t.card, "dropAddButton");
         verify(waitForPolish(findChild(t.card, "dropChoices")), "the card's buttons are laid out");
@@ -379,8 +397,95 @@ TestCase {
         tryCompare(t.card, "visible", false);
         compare(t.edits.calls.join("; "), "add to Fresh: 1001,1003");
         compare(names(t), "All tracks|Artists|Albums|Even Side|Odd Side|Fresh|Held Playlist|Some", "open again");
+        compare(folds.count, 2);
         compare(t.page.viewLabel, "Odd Side");
         compare(t.list.count, 3);
+    }
+
+    // Scrolled down to the playlists, the one at the top stays there while
+    // the names above fold, and the place is back after the drag.
+    function test_theScrolledSidebarStaysWhereItIs() {
+        let more = "";
+        for (let i = 10; i < 50; ++i) {
+            more += "|Crate " + i;
+        }
+        const t = makePage(6, more);
+        show(t, "Albums", "Odd Side");
+        tryCompare(t.list, "count", 3);
+        t.sidebar.positionViewAtIndex(t.sidebar.model.indexOf("Crate 20"), ListView.Beginning);
+        verify(waitForPolish(t.page.Window.window), "laid out");
+        const nameAtTop = () => nameOf(t, t.sidebar.model[t.sidebar.indexAt(1, t.sidebar.contentY + 1)]);
+        compare(nameAtTop(), "Crate 20");
+        const before = t.sidebar.contentY - t.sidebar.originY;
+        const row = trackRow(t, 0);
+        lift(row);
+        compare(t.sidebar.viewsFolded, true);
+        compare(nameAtTop(), "Crate 20", "under the same place");
+        keyClick(Qt.Key_Escape);
+        compare(t.page.dragging, false);
+        mouseRelease(row, 170, row.height / 2, Qt.LeftButton);
+        tryCompare(t.sidebar, "viewsFolded", false);
+        fuzzyCompare(t.sidebar.contentY - t.sidebar.originY, before, 1);
+        compare(nameAtTop(), "Crate 20");
+    }
+
+    // ---- Files from the computer ----
+
+    readonly property var files: ["file:///home/dj/a.mp3", "file:///home/dj/b.wav"]
+    // The list by itself on a library: what it hands on is all that counts.
+    function makeFileList() {
+        browseFixture.holdCues(6, false, true, "", "Some@0-1");
+        browseFixture.releaseCues();
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", "/nonexistent/HELD/PIONEER");
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 10000);
+        const list = createTemporaryObject(listComponent, testCase, {scanController: scan});
+        waitForRendering(list);
+        return {page: list, sidebar: list, controller: scan,
+                dropped: createTemporaryObject(spyComponent, testCase, {target: list, signalName: "filesDropped"}),
+                forNew: createTemporaryObject(spyComponent, testCase, {target: list, signalName: "filesDroppedForNew"})};
+    }
+
+    function test_filesFoldTheNamesAway() {
+        const t = makeFileList();
+        clickSidebar(t, "Albums");
+        compare(names(t), "All tracks|Artists|Albums|Even Side|Odd Side|Held Playlist|Some");
+        browseFixture.holdFiles(sidebarRow(t, "Even Side"), files);
+        tryCompare(t.sidebar, "viewsFolded", true);
+        compare(names(t), "All tracks|Artists|Albums|Held Playlist|Some");
+        verify(browseFixture.holdFiles(sidebarRow(t, "Some"), files), "a playlist takes them");
+        verify(browseFixture.letGoOfFiles());
+        compare(t.dropped.count, 1);
+        compare(t.dropped.signalArguments[0][0], "Some");
+        compare(t.forNew.count, 0);
+        tryCompare(t.sidebar, "viewsFolded", false);
+        compare(names(t), "All tracks|Artists|Albums|Even Side|Odd Side|Held Playlist|Some", "open again");
+
+        // Taken away again: open after a moment.
+        browseFixture.holdFiles(sidebarRow(t, "Held Playlist"), files);
+        tryCompare(t.sidebar, "viewsFolded", true);
+        browseFixture.takeFilesAway();
+        tryCompare(t.sidebar, "viewsFolded", false);
+        compare(t.dropped.count, 1);
+    }
+
+    function test_noViewTakesFiles() {
+        const t = makeFileList();
+        // A filter lists the names, with nothing folded.
+        t.sidebar.searchQuery = "side";
+        for (const name of ["Albums", "Even Side"]) {
+            verify(!browseFixture.holdFiles(sidebarRow(t, name), files), name + " refuses them");
+            verify(!browseFixture.letGoOfFiles(), name + " takes none");
+        }
+        t.sidebar.searchQuery = "";
+        verify(!browseFixture.holdFiles(sidebarRow(t, "Artists"), files));
+        verify(!browseFixture.letGoOfFiles());
+        compare(t.dropped.count, 0);
+        compare(t.forNew.count, 0, "nor are they for a new playlist");
+        // Below the last row they are.
+        verify(browseFixture.holdFiles(t.sidebar, files, t.sidebar.height - 5));
+        verify(browseFixture.letGoOfFiles());
+        compare(t.forNew.count, 1);
     }
 
     // ---- Read again ----
@@ -409,11 +514,55 @@ TestCase {
         browseFixture.releaseCues();
     }
 
+    // A read that fails leaves the rows listed as they were: what is said to
+    // be shown stays with them, a playlist as an album.
+    function test_aFailedRereadShowsWhatIsListed() {
+        const t = makePage();
+        const dialog = findChild(t.page, "scanErrorDialog");
+        show(t, "Albums", "Odd Side");
+        tryCompare(t.list, "count", 3);
+        browseFixture.failReading(false);
+        t.page.rescan();
+        compare(t.page.viewShown, false, "left while it is read");
+        tryCompare(dialog, "opened", true, 10000);
+        compare(t.controller.busy, false);
+        verify(t.controller.errorMessage.length > 0, "the read did fail");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(t.page.viewLabel, "Odd Side");
+        compare(titles(t), "1001,1003,1005");
+        verify(sidebarRow(t, "Odd Side").isCurrent);
+        verify(!sidebarRow(t, "All tracks").isCurrent);
+
+        // Not the one picked last, which a reread falls back to.
+        t.page.selectPlaylist(t.controller.playlistNames.indexOf("Some") + 1, "Some", false);
+        tryCompare(t.list, "count", 2);
+        t.page.rescan();
+        tryCompare(dialog, "opened", true, 10000);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(t.page.shownPlaylist, "Some");
+        compare(t.page.currentPlaylistLabel, "Some");
+        compare(t.list.count, 2);
+        verify(sidebarRow(t, "Some").isCurrent);
+        compare(realAppSettings.lastPlaylistName, "", "not picked by anybody");
+
+        // And all tracks stay all tracks.
+        t.page.selectPlaylist(0, "");
+        t.page.rescan();
+        tryCompare(dialog, "opened", true, 10000);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(t.page.shownPlaylist, "");
+        compare(t.list.count, 6);
+    }
+
     // A playlist renamed (staged) lists the names anew, with no read.
     function test_aStagedRenameKeepsIt() {
         const t = makePage();
         show(t, "Albums", "Odd Side");
-        t.controller.playlistNamesChanged();
+        t.controller.setPlaylistAliases({"Some": "Renamed"});
+        verify(t.controller.playlistNames.indexOf("Renamed") >= 0, "renamed");
         compare(t.page.viewLabel, "Odd Side");
         compare(t.list.count, 3);
         verify(sidebarRow(t, "Odd Side").isCurrent);
