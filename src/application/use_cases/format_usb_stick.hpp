@@ -123,7 +123,17 @@ public:
         diskToFormat.wholeDiskPath = wholeDiskPath;
         diskToFormat.hardwareSerial =
             target->identity.hardwareSerial.empty() ? chosen.hardwareSerial : target->identity.hardwareSerial;
+        // Of any partition that has one: an entry without is no word that the
+        // disk has none, and the formatter takes it for that (#630).
         diskToFormat.filesystemUuid = target->identity.filesystemUuid;
+        for (const auto &disk : disks) {
+            if (diskToFormat.filesystemUuid.empty() && disk.wholeDiskPath == wholeDiskPath) {
+                diskToFormat.filesystemUuid = disk.identity.filesystemUuid;
+            }
+        }
+        if (diskToFormat.filesystemUuid.empty()) {
+            diskToFormat.filesystemUuid = chosen.filesystemUuid;
+        }
         diskToFormat.capacityBytes = target->capacityBytes;
         diskToFormat.hasNoPartitions = target->hasNoFilesystem;
         if (!m_formatter.format(diskToFormat, fs, volumeLabel, errorMessage, progress)) {

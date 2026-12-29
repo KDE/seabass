@@ -360,6 +360,22 @@ int main()
         assert(formatter.lastDisk.capacityBytes == 32ULL * 1024 * 1024 * 1024);
         assert(!formatter.lastDisk.hasNoPartitions);
 
+        // The first entry, with nothing readable on it, stands for the disk:
+        // the number of the other one is handed on all the same, or the
+        // stick is refused for having one.
+        first.identity.filesystemUuid.clear();
+        locator.disks = {first, second};
+        assert(useCase.execute("/dev/sdb", first.identity, UsbFilesystem::ExFat, "LABEL", error,
+                               NullProgressReporter::instance()));
+        assert(formatter.lastDisk.filesystemUuid == "BBBB2222");
+        // Listed with one, and by now no entry has any.
+        auto now = second;
+        now.identity.filesystemUuid.clear();
+        locator.disks = {now};
+        assert(useCase.execute("/dev/sdb", second.identity, UsbFilesystem::ExFat, "LABEL", error,
+                               NullProgressReporter::instance()));
+        assert(formatter.lastDisk.filesystemUuid == "BBBB2222");
+
         auto blank = makeDisk("/dev/sdb", 16ULL * 1024 * 1024 * 1024);
         blank.hasNoFilesystem = true;
         locator.disks = {blank};
