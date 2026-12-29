@@ -2400,6 +2400,90 @@ int main()
     }
     std::cout << "case 32 (an undo whose own note the stick does not take) OK\n";
 
+    // 31. Another program writes an analysis file, a cover or a song once the
+    //     undo has put its first file back (#585): what it wrote stays, the
+    //     undo stops and says which, and takes back what it had put back. Also
+    //     a song the save created, which the undo removes, written then or
+    //     right before the removal; and a file in two backups of one undo,
+    //     which is Seabass's own work the second time.
+    {
+        bool wentOver = false;
+        const fs::path analysis = fs::path("PIONEER") / "USBANLZ" / "P002" / "ANLZ0000.DAT";
+        const fs::path cover = fs::path("PIONEER") / "Artwork" / "00001" / "a1.jpg";
+        const fs::path song = fs::path("Contents") / "Artist" / "song.mp3";
+        struct Case {
+            const char *what;
+            fs::path file;
+            bool created;
+            bool atTheRemoval;
+            bool twice;
+        };
+        for (const Case &one : {Case{"an analysis file", analysis, false, false, false}, Case{"a cover", cover, false, false, false},
+                                Case{"a song", song, false, false, false}, Case{"a song the save created", song, true, false, false},
+                                Case{"a song the save created, at its removal", song, true, true, false},
+                                Case{"an analysis file in two backups", analysis, false, false, true}}) {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_others_later");
+            const SavedStick saved(scratch.path);
+            const fs::path backupDir = scratch.path / "Seabass" / "backups";
+            const fs::path file = scratch.path / one.file;
+            FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+            fs::create_directories(file.parent_path());
+            std::vector<UndoableBackup> backups;
+            const auto addRecord = [&](const char *now, const char *then) {
+                if (one.created) {
+                    backups.push_back({seabass::gui::pathToQString(backupDir),
+                                       QString::fromStdString(store.backup({}, "created", {seabass::pathToUtf8(file)}).id)});
+                } else {
+                    write(file, now);
+                    backups.push_back({seabass::gui::pathToQString(backupDir),
+                                       QString::fromStdString(store.backup({seabass::pathToUtf8(file)}, "one-more").id)});
+                }
+                write(file, then);
+            };
+            addRecord("before", "after");
+            if (one.twice) {
+                addRecord("after", "after that");
+            }
+            // The newest first: ANLZ0000.EXT, then this one.
+            backups.push_back(saved.backups.back());
+            fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::minutes(1));
+            bool wrote = false;
+            const auto writeOnce = [&] {
+                if (!std::exchange(wrote, true) && !one.twice) {
+                    write(file, "theirs, saved meanwhile");
+                }
+            };
+            FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
+                if (one.atTheRemoval && target == seabass::pathToUtf8(file)) {
+                    writeOnce();
+                }
+            });
+            CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), [&](const QString &text) {
+                if (!one.atTheRemoval && text.startsWith(QStringLiteral("Putting back file"))) {
+                    writeOnce();
+                }
+            }, seabass::gui::pathToQString(saved.pioneer), {});
+            const SaveLoopResult result = runSaveLoop({std::make_shared<RestoreBackupsChange>(backups)}, ctx);
+            FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
+            const bool asMeant = one.twice
+                ? result.error.isEmpty() && read(file) == "before" && read(saved.anlz) == "anlz-before"
+                : fs::exists(file) && read(file) == "theirs, saved meanwhile" && read(saved.anlz) == "anlz-after"
+                    && result.error.contains(QStringLiteral("another program changed it"));
+            std::cout << "case 31, " << one.what << (asMeant && wrote ? " OK: " : " NOT: ") << result.error.toStdString() << "\n";
+            if (!wrote || !asMeant) {
+                std::cerr << "FAILED: case 31, " << one.what << ": wrote " << wrote << ", there " << fs::exists(file) << " \""
+                          << (fs::exists(file) ? read(file) : std::string()) << "\", ANLZ0000.EXT \"" << read(saved.anlz)
+                          << "\": " << result.error.toStdString() << std::endl;
+                wentOver = true;
+            }
+        }
+        if (wentOver) {
+            return 1;
+        }
+    }
+    std::cout << "case 31 (a song, a cover or an analysis file written while the undo puts others back is left alone) OK\n";
+
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
 }
