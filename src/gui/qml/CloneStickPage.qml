@@ -42,7 +42,8 @@ Page {
     // backup has run: one that could not read the whole stick removes
     // nothing (extrasStayReason()).
     readonly property string ifBackupComplete: ", if the backup reads all of " + root.sourceLabel
-    readonly property bool needsTypedConfirmation: root.targetHoldsLibrary || exactCheckBox.checked || (root.preview.restoreExtras || 0) > 0
+    readonly property bool needsTypedConfirmation: root.targetHoldsLibrary || exactCheckBox.checked
+        || (root.preview.restoreKnown === true && (root.preview.restoreExtras || 0) > 0)
     readonly property bool canStart: root.preview.ready === true && root.controller.busy !== true && root.blockedBy.length === 0
         && root.preview.enoughTargetSpace !== false && root.preview.enoughBackupSpace !== false
 
@@ -296,7 +297,7 @@ Page {
                             id: exactCheckBox
                             objectName: "exactCheckBox"
                             text: "Exact copy: also remove files on " + root.targetName + " that " + root.sourceLabel + " doesn't have"
-                                + (root.preview.restoreKnown === true && (root.preview.restoreExtras || 0) > 0
+                                + ((root.preview.restoreExtras || 0) > 0
                                     ? " (" + root.preview.restoreExtras + " now)" : "")
                             enabled: root.controller.busy !== true
                         }

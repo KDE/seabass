@@ -51,6 +51,12 @@ struct CloneStickOptions
     // anything is written to the target (#626): why it may not be, for one
     // that is not the stick that was picked any more. Empty: go on.
     std::function<std::string()> targetRefusal;
+    // Exact only. Set: what the person confirmed the removal of
+    // (CloneStickPreview::extras). The backup half can take an hour, and
+    // whatever else the target then holds that the source does not stays:
+    // it is in RestoreSummary::extrasKept (#631). Unset: everything the
+    // source does not have goes.
+    std::optional<RestoreExtras> confirmedExtras;
     CancellationToken cancel = CancellationToken::none();
     std::function<void(const CloneProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
@@ -68,6 +74,9 @@ struct CloneStickPreview
     // What the restore step would do -- only known when the archive
     // already exists (an update); a first clone has nothing to plan from.
     std::optional<RestorePreview> restore;
+    // What the target has that the source has not, now: the source itself is
+    // asked, not its older backup, so it is known for a first clone as well.
+    RestoreExtras extras;
     std::uint64_t sourceBytes = 0;  // every file on the source stick
     std::uint64_t bytesToTarget = 0;  // best estimate of what the restore step writes
     std::uint64_t targetFreeBytes = 0;

@@ -56,6 +56,8 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.targetRoot = options.targetRoot;
     restore.exact = options.exact;
     restore.targetRefusal = options.targetRefusal;
+    restore.confirmedExtras = options.confirmedExtras;
+    restore.keepUnconfirmedExtras = true;
     restore.cancel = options.cancel;
     restore.libraryCheck = options.libraryCheck;
     restore.targetLabel = options.targetLabel;
@@ -99,11 +101,18 @@ CloneStickPreview CloneStick::preview(const CloneStickOptions &options)
     // whatever the backup step adds to it will be written too.
     preview.bytesToTarget = preview.sourceBytes;
     if (preview.backup.archiveExists) {
-        RestorePreview restore = RestoreStickBackup::preview(restoreOptionsFor(options));
+        RestoreOptions restoreOptions = restoreOptionsFor(options);
+        restoreOptions.extrasMissingFrom = options.backup.stickRoot;
+        RestorePreview restore = RestoreStickBackup::preview(restoreOptions);
         if (restore.error.empty()) {
+            preview.extras = restore.extrasSeen;
             preview.bytesToTarget = restore.bytesToWrite + preview.backup.bytesToRead;
             preview.restore = std::move(restore);
         }
+    }
+    if (!preview.restore) {
+        preview.extras =
+            RestoreStickBackup::extrasMissingFrom(options.backup.stickRoot, options.targetRoot, options.cancel);
     }
     preview.targetHasEngineLibrary = fs::exists(infrastructure::engine::engineMainDatabasePath(options.targetRoot), ec);
     preview.targetFreeBytes = availableBytes(options.targetRoot);

@@ -162,6 +162,8 @@ private:
     DirectWriteHold m_writeHold;
     QString m_archivePath;
     QVariantMap m_preview;
+    // What an exact copy would remove, as the page shows its number (#631).
+    application::RestoreExtras m_previewExtras;
     QString m_blockedBy;
     bool m_cloning = false;
     QString m_stage;

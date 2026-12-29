@@ -90,6 +90,29 @@ QVariantList toVariantList(const std::vector<std::string> &items)
     return list;
 }
 
+// What an exact clone left on the target because it was not in what the
+// person confirmed (#631), whichever way it came there.
+QString keptExtrasSentence(const std::vector<std::string> &kept, const QString &sourceLabel)
+{
+    constexpr std::size_t named = 5;
+    QStringList names;
+    for (std::size_t i = 0; i < kept.size() && i < named; ++i) {
+        names << QString::fromStdString(kept[i]);
+    }
+    QString list = names.join(QStringLiteral(", "));
+    if (kept.size() > named) {
+        list += QStringLiteral(" and %1 more").arg(kept.size() - named);
+    }
+    const QString source = sourceLabel.isEmpty() ? QStringLiteral("the source stick") : sourceLabel;
+    return kept.size() == 1
+        ? QStringLiteral("Kept 1 file or folder that is not on %1, because it was not among those counted when you "
+                         "confirmed: %2. Copy again to remove it too.")
+              .arg(source, list)
+        : QStringLiteral("Kept %1 files or folders that are not on %2, because they were not among those counted when "
+                         "you confirmed: %3. Copy again to remove them too.")
+              .arg(QString::number(kept.size()), source, list);
+}
+
 }  // namespace
 
 struct CloneStickController::PreviewResult
@@ -172,6 +195,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     m_targetRoot = targetMountPoint;
     m_target = EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
+    m_previewExtras = {};
     emit configuredChanged();
     refresh();
 }
@@ -256,7 +280,9 @@ void CloneStickController::onPreviewFinished(const std::shared_ptr<PreviewResult
         map["targetHasEngineLibrary"] = p.targetHasEngineLibrary;
         map["restoreKnown"] = p.restore.has_value();
         map["restoreFilesToWrite"] = p.restore ? static_cast<qlonglong>(p.restore->filesToWrite) : -1;
-        map["restoreExtras"] = p.restore ? static_cast<qlonglong>(p.restore->extras) : -1;
+        // Asked of the source itself, so known before there is a backup.
+        map["restoreExtras"] = static_cast<qlonglong>(p.extras.paths.size());
+        m_previewExtras = p.extras;
         m_preview = map;
         m_blockedBy = result->blockedBy;
         // Why the run ended stays said: nothing wrong in the preview after it
@@ -354,7 +380,10 @@ void CloneStickController::start(bool exact)
         return;
     }
     if (auto refusal = m_writeHold.acquire({registry->libraryIdForPath(m_sourceRoot), registry->libraryIdForPath(m_targetRoot)},
-                                          m_sourceLabel, [this, exact] { start(exact); })) {
+                                          m_sourceLabel, [this, exact, confirmed = m_previewExtras] {
+                                              m_previewExtras = confirmed;
+                                              start(exact);
+                                          })) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
@@ -371,6 +400,8 @@ void CloneStickController::start(bool exact)
     m_cancel = application::CancellationToken();
     CloneStickOptions options = baseOptions();
     options.exact = exact;
+    // Only what was counted when the person confirmed is removed (#631).
+    options.confirmedExtras = m_previewExtras;
     options.cancel = m_cancel;
     options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
     options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
@@ -516,7 +547,10 @@ void CloneStickController::onRunFinished()
     const QString target = m_targetLabel.isEmpty() ? QStringLiteral("the target") : m_targetLabel;
     const QString covers =
         o.restoreStarted ? QString::fromStdString(application::coverLinksSentence(o.restore)) : QString();
-    const QString coversAfter = covers.isEmpty() ? QString() : QLatin1Char(' ') + covers;
+    QString coversAfter = covers.isEmpty() ? QString() : QLatin1Char(' ') + covers;
+    if (o.restoreStarted && !o.restore.extrasKept.empty()) {
+        coversAfter += QLatin1Char(' ') + keptExtrasSentence(o.restore.extrasKept, m_sourceLabel);
+    }
     switch (o.status) {
     case CloneStickOutcome::Status::Cloned:
         setStatusMessage(QStringLiteral("%1 now holds %2's library: %3 files written, %4 already up to date.")
