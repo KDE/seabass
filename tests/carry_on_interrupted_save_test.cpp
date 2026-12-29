@@ -972,13 +972,13 @@ int main(int argc, char **argv)
 
     EditSessionRegistry::setStickIdentityProbeForTesting(
         [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("uuid-S5"), true}; });
-    infrastructure::setDurableStepFailureForTests(
-        [](const std::string &, infrastructure::DurableStep) {
-            if (!pulled && pullWhen && pullWhen()) {
-                pulled = true;
-            }
-            return pulled ? EIO : 0;
-        });
+    const auto pullsTheStick = [](const std::string &, infrastructure::DurableStep) {
+        if (!pulled && pullWhen && pullWhen()) {
+            pulled = true;
+        }
+        return pulled ? EIO : 0;
+    };
+    infrastructure::setDurableStepFailureForTests(pullsTheStick);
     EditSessionRegistry registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks"));
     const auto open = [&](const QString &id, const Stick &stick) {
         return registry.openSession(id, QStringLiteral("S5"), pathToQString(stick.pioneer), pathToQString(stick.engine));
@@ -1166,7 +1166,7 @@ int main(int argc, char **argv)
             return path.find(".save-in-progress") != std::string::npos ? ENOSPC : 0;
         });
         const std::string error = carryOn(session).value("error").toString().toStdString();
-        infrastructure::setDurableStepFailureForTests(nullptr);
+        infrastructure::setDurableStepFailureForTests(pullsTheStick);  // for the cases after this one
         LibraryEditSession::setCarryOnNoteReadForTesting(nullptr);
         check(error.find("could not be written to the stick, which is full. Nothing was changed. Make room on the stick and press "
                          "Carry On again") != std::string::npos

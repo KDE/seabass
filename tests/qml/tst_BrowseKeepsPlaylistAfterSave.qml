@@ -213,6 +213,10 @@ TestCase {
         const pending = t.session.pendingCount;
         const row = playlistRow(t, name);
         const target = playlistRow(t, before);
+        // Scrolling to the second may have taken the first out of sight.
+        const rowTop = row.mapToItem(t.sidebar, 0, 0).y;
+        const targetTop = target.mapToItem(t.sidebar, 0, 0).y;
+        verify(rowTop >= 0 && rowTop + row.height <= t.sidebar.height, name + " is in sight: " + rowTop);
         mousePress(row, row.width / 2, row.height / 2, Qt.LeftButton);
         mouseMove(row, row.width / 2 + 2, row.height / 2 + 14, 20, Qt.LeftButton);
         mouseMove(row, row.width / 2 + 4, row.height / 2 + 20, 20, Qt.LeftButton);
@@ -277,13 +281,13 @@ TestCase {
         const t = browse(data.remember);
         moveTrackByDrag(t, 1, 4);
         removeTrackByMenu(t, 5);
-        // Not one of the twins browse() told apart (before that, neither
-        // was picked here): "Playlist" is the 13th row, and scrolling the
-        // sidebar to the first row for the drop leaves it below the part
-        // that shows (y 416 in a sidebar 387 high), so the press misses it
-        // and no drag starts. movePlaylistByDrag needs both rows in sight.
-        const other = t.names.find(n => n !== t.playlist && n !== "Playlist" && !n.endsWith(" twin"));
-        const first = t.scan.playlistTreeRows.find(r => r.depth === 0 && r.path !== other);
+        // Not one of the twins browse() told apart. The nearest below the
+        // first row: movePlaylistByDrag needs both rows in sight, and the
+        // sidebar shows about a dozen, "Artists" and "Albums" (#554) among
+        // them.
+        const first = t.scan.playlistTreeRows.find(r => r.depth === 0 && r.path !== t.playlist);
+        const other = t.scan.playlistNames.find(n => n !== first.path && n !== t.playlist && n !== "Playlist"
+                                                && !n.endsWith(" twin") && t.names.indexOf(n) >= 0);
         movePlaylistByDrag(t, other, first.name);
         saveAndReread(t);
         showsPlaylist(t, t.playlist, "after a move, a removal, a playlist moved and Save");

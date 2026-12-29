@@ -101,6 +101,8 @@ TestCase {
                 return leaving.indexOf(filePath) >= 0 && elsewhere.indexOf(filePath) < 0;
             }
             function isAdditionStaged(playlist, filePath) { return false; }
+            function isPlaylistStaged(playlist) { return false; }
+            function isNewPlaylistStaged(name) { return false; }
         }
     }
 
@@ -146,7 +148,17 @@ TestCase {
         }
         return t;
     }
+    // Closed, and faded out too: until then it still takes the next click.
+    function closeMessage(t) {
+        t.message.close();
+        tryCompare(t.message, "visible", false);
+    }
+    // What a deletion said lies over the middle of the list for seconds: a
+    // click there would only send it away, and its ring, drawn anew in every
+    // frame, keeps the window from being laid out for good.
     function clickRow(t, index, modifiers) {
+        t.toast.dismiss();
+        tryCompare(t.toast, "visible", false);
         verify(waitForPolish(t.page.Window.window), "laid out");
         tryVerify(() => t.list.itemAtIndex(index) !== null && t.list.itemAtIndex(index).height > 0, 5000);
         const row = t.list.itemAtIndex(index);
@@ -213,7 +225,7 @@ TestCase {
         compare(t.keyDialog.visible, false);
         tryCompare(t.message, "visible", true);
         verify(t.message.headline.indexOf("is taken out of \"Held Playlist\" when you Save") > 0, t.message.headline);
-        t.message.close();
+        closeMessage(t);
         clickRow(t, 3);
         keyClick(Qt.Key_Delete);
         compare(calls(t), "remove 1 from Held Playlist; remove 1 from Held Playlist", "another one, unasked");
@@ -292,7 +304,7 @@ TestCase {
         compare(t.toast.text, "", "not staged yet");
         t.edits.errorMessage = "The stick could not be read. Plug it in again, then try once more.";
         tryCompare(t.message, "visible", true);
-        t.message.close();
+        closeMessage(t);
         t.edits.leaving = t.edits.leaving.concat([file, t.list.itemAtIndex(2).filePath]);
         t.edits.pendingChanged();
         compare(t.toast.text, "");
@@ -311,12 +323,12 @@ TestCase {
         tryCompare(t.message, "visible", true);
         verify(t.message.headline.indexOf("only in other libraries of the stick, not in the one shown here") > 0,
                t.message.headline);
-        t.message.close();
+        closeMessage(t);
         clickRow(t, 1, Qt.ShiftModifier);
         keyClick(Qt.Key_Delete);
         tryCompare(t.message, "visible", true);
         verify(t.message.headline.indexOf("but 1 of them only in other libraries of the stick") > 0, t.message.headline);
-        t.message.close();
+        closeMessage(t);
         clickRow(t, 3, Qt.ShiftModifier);
         keyClick(Qt.Key_Delete);
         tryCompare(t.keyDialog, "opened", true);
@@ -385,7 +397,7 @@ TestCase {
         pressAgain(t);
         compare(calls(t), "plan; plan; delete");
         tryCompare(t.message, "visible", true);
-        t.message.close();
+        closeMessage(t);
         // Several: their own question, and said once they are staged.
         t.toast.text = "";
         clickRow(t, 3);
@@ -399,7 +411,7 @@ TestCase {
         pressAgain(t);
         tryCompare(t.message, "visible", true);
         compare(calls(t), "plan; plan; delete; plan 2; delete 2", "they go already, and it says so");
-        t.message.close();
+        closeMessage(t);
     }
 
     function test_aRefusedDeleteSaysNoneIsStaged() {
@@ -411,7 +423,7 @@ TestCase {
         answer(t.deleteDialog, "deleteTrackButton");
         tryCompare(t.message, "visible", true);
         compare(t.toast.text, "");
-        t.message.close();
+        closeMessage(t);
         // Staged later by something else: not this one's to say.
         t.edits.chosen = [t.list.itemAtIndex(1).filePath];
         t.edits.pendingChanged();

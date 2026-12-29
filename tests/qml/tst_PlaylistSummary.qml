@@ -1031,7 +1031,12 @@ TestCase {
         leave();
         tryVerify(() => !shown(loader), 1000, "closed");
         const first = scan.playlistNames[0];
-        loader = hoverOpen(row(list, 1));
+        // Below "Artists" and "Albums", which have no summary (#554).
+        const at = list.model.indexOf(first);
+        verify(at > 0, "a row for " + first);
+        list.positionViewAtIndex(at, ListView.Contain);
+        waitForRendering(list);
+        loader = hoverOpen(row(list, at));
         compare(text(loader.item, "summaryTitle"), first);
         compare(text(loader.item, "summaryCount"), scan.playlistSummary(first).count + " tracks");
     }

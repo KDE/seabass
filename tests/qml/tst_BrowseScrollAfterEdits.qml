@@ -422,9 +422,16 @@ TestCase {
         const t = browse();
         bothScroll(t, "at first");
         const free = t.names.filter(n => n !== t.playlist && trackRow(t, 2).playlistNames.indexOf(n) < 0);
-        verify(free.length >= 2);
+        verify(free.length >= 1);
         dropTrackOnPlaylist(t, 2, free[0]);
-        const elsewhere = playlistRow(t, free[1]);
+        // Beside the card, which lies over the rows next to the one dropped
+        // on: a press on the card is no press elsewhere.
+        verify(waitForPolish(t.page.Window.window), "the card is laid out");
+        const middleIn = (row, item) => row.mapToItem(item, row.width / 2, row.height / 2);
+        const elsewhere = t.scan.playlistNames.filter(n => n !== free[0]).map(n => findPlaylistRow(t, n))
+            .find(row => row !== null && t.sidebar.contains(middleIn(row, t.sidebar))
+                  && !t.card.contains(middleIn(row, t.card)));
+        verify(elsewhere !== undefined, "a playlist's row in sight beside the card");
         mouseClick(elsewhere, elsewhere.width / 2, elsewhere.height / 2, Qt.LeftButton);
         tryCompare(t.card, "visible", false, 3000);
         compare(t.session.pendingCount, 0, "pressed away: nothing staged");
