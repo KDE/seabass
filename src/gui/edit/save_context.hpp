@@ -28,6 +28,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "application/ports/backup_store.hpp"
@@ -155,6 +156,11 @@ public:
     // infrastructure/backup/interrupted_save.hpp. False, and logged, when
     // there are records to name and the note could not be written.
     bool noteSaveInProgress();
+    // The same before anything the records are of is written: throws when
+    // the note could not be, a full stick in its type (isStickFull()). A
+    // save cut off without it would leave a stick half written, and Undo
+    // Last Save not offered for it once Seabass starts again.
+    void noteBeforeWriting();
     // Undo Last Save, before it writes: the records it restores go into
     // that note, so an undo that never finishes is offered again.
     void noteUndoInProgress(std::vector<std::string> recordIds);
@@ -1506,6 +1512,7 @@ private:
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;
     bool m_noteStands = false;
+    std::error_code m_noteFailure;  // why the last note was not written
     bool m_undoRecordsReleased = false;
     bool m_withoutUndoCopy = false;
     bool m_removedWithoutUndoCopy = false;

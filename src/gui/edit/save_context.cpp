@@ -554,13 +554,27 @@ bool SaveContext::noteSaveInProgress()
     m_noteStands = true;
     if (!infrastructure::backup::noteSaveInProgress(backupDir, ids)) {
         // The backup itself is there; only the way back after an
-        // interruption is not. Said, not a reason to refuse the save.
+        // interruption is not. noteBeforeWriting() stops the save for it.
+        m_noteFailure = infrastructure::lastDurableWriteFailure();
         log().record("could not note the save in progress in " + backupDir
                      + "; if this save is interrupted, Undo Last Save is not offered for it with Seabass started "
                        "again, its backup stays there");
         return false;
     }
     return true;
+}
+
+void SaveContext::noteBeforeWriting()
+{
+    if (noteSaveInProgress()) {
+        return;
+    }
+    const std::string what = "the note Undo Last Save needs for a save that is cut off could not be written to the stick, "
+                             "so the save did not go on. Check that the stick can be written to, then save again";
+    if (infrastructure::meansNoRoom(m_noteFailure)) {
+        throw infrastructure::stick_backup::ArchiveDiskFullError(what);
+    }
+    throw std::runtime_error(what);
 }
 
 void SaveContext::noteUndoInProgress(std::vector<std::string> recordIds)
@@ -1338,7 +1352,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                 m_recordByLabel[label] = record.id;
                 m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                                      QString::fromStdString(record.id), QString::fromStdString(stickRoot()), QString::fromStdString(record.identity)});
-                noteSaveInProgress();
+                noteBeforeWriting();
             } else if (!files.empty()) {
                 record = archiveStore().addToArchive(existing->second, files, absent);
                 noteRecordFiles(files);
@@ -1825,11 +1839,12 @@ void SaveContext::collectUndoCopy()
     }
     // Before the first catalog file is written, as backupAllNow() notes it:
     // nothing of the stick's own is written before this join.
-    noteSaveInProgress();
     try {
+        noteBeforeWriting();
         stopIfAFlushWasLost(true);
-    } catch (const StickDidNotTakeIt &e) {
+    } catch (const std::exception &e) {
         m_undoCopyFailed = e.what();  // for every later join
+        m_undoCopyFoundStickFull = isStickFull(e);
         log().record("save: " + *m_undoCopyFailed);
         // Copies of a stick this save never changed, as before the first
         // change (runSaveLoop()).
@@ -1982,7 +1997,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
         m_recordByLabel[label] = record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                              QString::fromStdString(record.id), QString::fromStdString(stickRoot()), QString::fromStdString(record.identity)});
-        noteSaveInProgress();
+        noteBeforeWriting();
     } else {
         record = archiveStore().addToArchive(existing->second, {file});
         noteRecordFiles({file});
@@ -2039,7 +2054,7 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
             m_recordByLabel[label] = id;
             m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                                  QString::fromStdString(record.id), QString::fromStdString(stickRoot()), QString::fromStdString(record.identity)});
-            noteSaveInProgress();
+            noteBeforeWriting();
         } else {
             id = existing->second;
         }
@@ -2091,7 +2106,7 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
         m_recordByLabel[label] = id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                              QString::fromStdString(id), QString::fromStdString(stickRoot()), QString::fromStdString(record.identity)});
-        noteSaveInProgress();
+        noteBeforeWriting();
     } else {
         id = existing->second;
     }
