@@ -486,6 +486,17 @@ void anotherRecordingUnderTheSameNameStays(const fs::path &root)
     const RecordingsReport late = deleteRecordings(stick, again.recordings, CancellationToken(), {}, hooks);
     assert(late.deleted == 0 && late.failed == 2);
     assert(present(a) && present(b));
+
+    // No date could be read when it was listed, and none that says anything
+    // now: that is not the same date.
+    fs::last_write_time(b, fs::last_write_time(b)
+                               - std::chrono::seconds(listRecordings(stick, none).recordings.back().modifiedUnix));
+    const RecordingListing undated = listRecordings(stick, none);
+    assert(undated.recordings.size() == 2 && undated.recordings.back().modifiedUnix == 0);
+    const RecordingsReport unknown = deleteRecordings(stick, {undated.recordings.back()}, CancellationToken(), {}, {});
+    assert(unknown.outcomes[0].status == Status::Changed);
+    assert(unknown.outcomes[0].reason.find("cannot be read") != std::string::npos);
+    assert(present(b));
     std::cout << "ok: another recording under a listed name is left alone\n";
 }
 

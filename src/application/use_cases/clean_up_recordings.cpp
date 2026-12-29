@@ -297,7 +297,15 @@ RecordingsReport deleteRecordings(const fs::path &stickRoot, const std::vector<R
             const std::uint64_t size = fs::file_size(longPathSafe(source), sizeEc);
             std::error_code timeEc;
             const fs::file_time_type time = fs::last_write_time(longPathSafe(source), timeEc);
-            if (sizeEc || size != listed.sizeBytes || (timeEc ? 0 : unixSeconds(time)) != listed.modifiedUnix) {
+            // 0 is a date that could not be read, then or now: two of those
+            // are not the same date.
+            if (!sizeEc && size == listed.sizeBytes && (timeEc || listed.modifiedUnix == 0)) {
+                outcome.status = Status::Changed;
+                outcome.reason = "its date cannot be read, so Seabass cannot tell whether it is the recording that was "
+                                 "listed, and it was left alone; look at the list again before you delete it";
+                continue;
+            }
+            if (sizeEc || size != listed.sizeBytes || unixSeconds(time) != listed.modifiedUnix) {
                 outcome.status = Status::Changed;
                 outcome.reason = "it is not the recording that was listed, its size or date is another, so it was "
                                  "left alone; look at the list again before you delete it";
