@@ -2047,7 +2047,7 @@ Page {
         // any other way, nothing is imported.
         property bool whatFits: false
         readonly property int fit: noRoom.fit ?? 0
-        readonly property int left: noRoom.left ?? 0
+        readonly property int tooMany: noRoom.left ?? 0
         // Tracks of the stick that importing what fits adds to the
         // playlist: with none that fit, all it does.
         readonly property int onStick: noRoom.onStick ?? 0
@@ -2059,20 +2059,20 @@ Page {
         severity: SeabassDialog.Warning
         title: qsTr("Import tracks")
         headline: fit > 0 || onStick > 0 ? qsTr("Not everything fits on %1.").arg(stickName)
-            : left === 1 ? qsTr("The track does not fit on %1.").arg(stickName)
+            : tooMany === 1 ? qsTr("The track does not fit on %1.").arg(stickName)
             : qsTr("None of the tracks fit on %1.").arg(stickName)
         detailText: (fit > 0
-                ? qsTr("%1 of %2 tracks fit.").arg(fit).arg(fit + left) + " "
-                    + (left === 1
+                ? qsTr("%1 of %2 tracks fit.").arg(fit).arg(fit + tooMany) + " "
+                    + (tooMany === 1
                         ? qsTr("The other one needs %1, and the stick has %2 left after the ones that fit.")
-                        : qsTr("The other %n need %1, and the stick has %2 left after the ones that fit.", "", left))
+                        : qsTr("The other %n need %1, and the stick has %2 left after the ones that fit.", "", tooMany))
                         .arg(need).arg(free)
                 : onStick > 0
-                ? (left === 1 ? qsTr("1 track does not fit. It needs %1, and the stick has %2 free.")
-                              : qsTr("%n tracks do not fit. They need %1, and the stick has %2 free.", "", left))
+                ? (tooMany === 1 ? qsTr("1 track does not fit. It needs %1, and the stick has %2 free.")
+                              : qsTr("%n tracks do not fit. They need %1, and the stick has %2 free.", "", tooMany))
                     .arg(need).arg(free)
-                : (left === 1 ? qsTr("It needs %1, and the stick has %2 free.")
-                              : qsTr("The %n tracks need %1, and the stick has %2 free.", "", left))
+                : (tooMany === 1 ? qsTr("It needs %1, and the stick has %2 free.")
+                              : qsTr("The %n tracks need %1, and the stick has %2 free.", "", tooMany))
                     .arg(need).arg(free))
             + (onStick === 1 ? " " + qsTr("1 track is on the stick already.")
                : onStick > 1 ? " " + qsTr("%n tracks are on the stick already.", "", onStick) : "")

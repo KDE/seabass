@@ -664,14 +664,14 @@ Page {
                         objectName: "safeButton"
                         anchors.fill: parent
                         highlighted: true
-                        readonly property int safe: root.safeCounts.safe ?? 0
-                        readonly property int left: root.safeCounts.left ?? 0
-                        text: "All the safe ones (" + safeButton.safe + ")"
-                        enabled: root.idle && safeButton.left > 0
-                        readonly property string tip: safeButton.left > 0
+                        readonly property int offered: root.safeCounts.safe ?? 0
+                        readonly property int unticked: root.safeCounts.left ?? 0
+                        text: "All the safe ones (" + safeButton.offered + ")"
+                        enabled: root.idle && safeButton.unticked > 0
+                        readonly property string tip: safeButton.unticked > 0
                             ? "Select everything that takes nothing out of " + FormatLabels.label("engine")
                               + " and needs no answer from you"
-                            : safeButton.safe > 0 ? "All of them are selected"
+                            : safeButton.offered > 0 ? "All of them are selected"
                             : "There is none. Look at each row and select what you want, or answer a conflict"
                         ToolTip.visible: safeHover.hovered
                         ToolTip.text: safeButton.tip
