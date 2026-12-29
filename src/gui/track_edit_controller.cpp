@@ -1395,9 +1395,22 @@ void TrackEditController::finishGenres(GenreTakeBack without, const std::vector<
             stack->second.serial = genreSerialOf(staging.file);
         }
     }
+    // forget() drops every spelling of a file: not of one staged just now
+    // under another.
+    std::map<std::string, std::vector<std::string>> stagedNow;
+    for (const FieldStaging &staging : staged) {
+        const std::string file = staging.file.toStdString();
+        stagedNow[trackPathKey(file)].push_back(file);
+    }
     QStringList dropped;
-    for (const QString &file : without.none) {
-        dropped += forget(TrackField::Genre, file, {});
+    for (const QString &gone : without.none) {
+        const std::string file = gone.toStdString();
+        const auto alike = stagedNow.find(trackPathKey(file));
+        if (alike == stagedNow.end()
+            || std::none_of(alike->second.begin(), alike->second.end(),
+                            [&](const std::string &other) { return sameTrackFile(file, other); })) {
+            dropped += forget(TrackField::Genre, gone, {});
+        }
     }
     if (m_session && !dropped.isEmpty()) {
         m_session->unstageAll(dropped);

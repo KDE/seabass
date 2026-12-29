@@ -1029,6 +1029,18 @@ int main(int argc, char **argv)
         assert(fewest == 1 && b.stagedGenre(files[2]) == QStringLiteral("Zz Again"));
         session->discard();
 
+        // A playlist's genre set again with the file spelled otherwise, as
+        // another library has it: that spelling's genre is not lost with
+        // the one before.
+        const QString batch = QStringLiteral("P");
+        assert(b.setGenreForTracks(rb, en, {rows[2]}, several, batch) == 1);
+        const auto slash = files[2].lastIndexOf(QLatin1Char('/'));
+        QVariantMap otherwise = rows[2].toMap();
+        otherwise.insert(QStringLiteral("filePath"), files[2].left(slash) + QStringLiteral("/.") + files[2].mid(slash));
+        assert(b.setGenreForTracks(rb, en, {otherwise}, QStringLiteral("Zz Again"), batch) == 1);
+        assert(session->pendingCount() == 1 && b.stagedGenre(files[2]) == QStringLiteral("Zz Again"));
+        session->discard();
+
         // While a save writes: none is staged, and it says so. The save
         // fails: a file where the backups folder goes.
         assert(b.setGenre(rb, en, files[0], QStringLiteral("T"), QStringLiteral("no such"), QStringLiteral("Mine")));
