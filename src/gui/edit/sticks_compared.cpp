@@ -12,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -156,7 +157,8 @@ StickToCompare readStickToCompare(const std::string &libraryPath, application::P
             progress.tick(++looked);
             return row.format == "engine" && engine ? engine->of(row) : files.of(row);
         });
-        library.playlistsUnread = library.playlistsUnread || !playlists.error.empty();
+        library.playlistsUnread = library.playlistsUnread || !playlists.error.empty()
+            || (std::string_view(format) == "engine" && !read.enginePlaylistsUnread.empty());
         stick.libraries[format] = std::move(library);
         rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
     }

@@ -22,6 +22,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/twin_names.hpp"
 #include "nothing_else_running.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -484,6 +485,33 @@ void run(const fs::path &fixture)
               "why one is left out, without the advice of Playlist Export: " + why);
     } else {
         std::cout << "NOT CHECKED: names apart in capitals, this disk takes them for one file" << std::endl;
+    }
+
+    // The songs in Engine's playlists do not read on one stick (#643). Its
+    // playlists have their names all the same, and looked empty: every song
+    // of the other stick's was a difference.
+    for (const bool onMain : {true, false}) {
+        const std::string which = onMain ? "the main stick" : "the backup";
+        testing::UnreadEnginePlaylists damage(onMain ? sticks.a.db : sticks.b.db);
+        now = sticks.compare();
+        check((onMain ? now.main : now.backup).libraries.at("engine").playlistsUnread
+                  && !(onMain ? now.backup : now.main).libraries.at("engine").playlistsUnread
+                  && !(onMain ? now.main : now.backup).libraries.at("onelibrary").playlistsUnread,
+              "unread playlists of Engine on " + which + " are known, and of nothing else");
+        check(std::none_of(now.comparison.differences.begin(), now.comparison.differences.end(),
+                           [](const StickDifference &one) {
+                               return one.format == "engine"
+                                   && (one.kind == StickDifference::Kind::Playlist || one.kind == StickDifference::Kind::Member
+                                       || one.kind == StickDifference::Kind::Order
+                                       || one.kind == StickDifference::Kind::PlaylistRenamed);
+                           }),
+              "and are no difference: " + told(now.comparison));
+        check(std::any_of(now.comparison.notCompared.begin(), now.comparison.notCompared.end(),
+                          [](const NotCompared &one) {
+                              return one.reason == NotCompared::Reason::PlaylistsUnread && one.format == "engine";
+                          }),
+              "but told as not compared");
+        damage.putBack();
     }
 
     // One library of the backup cannot be read; the others are compared.
