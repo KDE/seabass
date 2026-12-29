@@ -9,20 +9,26 @@
 //
 // 1. Saves of several playlist changes, on a copy of the anonymized
 //    fixture's rekordbox library: each change in a save of its own, and all
-//    of them in one save. The two export.pdb files are the same bytes, the
-//    sequence numbers included, and the app's reader reads the same
-//    playlists from both. The saves: remove A then add B to one playlist;
+//    of them in one save. The app's reader reads the same playlists from
+//    both export.pdb files. They are the same bytes too, the sequence
+//    numbers included, unless one save writes a whole playlist more than
+//    once: it then uses the rows it added again (#599), and the file is no
+//    larger than the other. The saves: remove A then add B to one playlist;
 //    add then remove one track; reorder then add; delete a playlist and
 //    create one of its name; rename then add; add two at the top; changes
 //    to two playlists whose entries share a page; a playlist created and
 //    300 tracks added to it (new pages started), one taken out again.
+//    1b. A hundred tracks taken out of one playlist in one save, then a new
+//       order: one new page in export.pdb (#599). The same with a change
+//       between them that deletes a track through a writer of its own. And
+//       with no room for the playlist: the save goes back whole.
 // 2. On a stick with the same playlists in all three libraries (rekordbox's
 //    own 3-folder.pdb, OneLibrary and Engine made to match):
 //    a. a save of Browse's edits (rename, move, remove, delete, add at a
 //       place) with a change between them that opens export.pdb itself:
 //       that change sees the rows held before it, and the playlists end the
-//       same in all three libraries, export.pdb the bytes of the same
-//       changes saved one by one;
+//       same in all three libraries, and in export.pdb the same as after
+//       the same changes saved one by one;
 //    b. the held rows not written, for each of the three reasons the writer
 //       gives (the file changed since it was read, the edited copy does not
 //       read back, the write fails): the save says which and names the
@@ -35,7 +41,12 @@
 //    e. Undo Last Save after a save made only of changes that share the
 //       rows: the stick as it was;
 //    f. after a save that went back, landing the held rows again is a
-//       no-op: the writers they were in are gone.
+//       no-op: the writers they were in are gone;
+//    g. a removal, a move, an add at a place, another removal and another
+//       move on one playlist in one save: the same order in all three
+//       libraries, the playlist written anew once in export.pdb, and Undo
+//       Last Save gives its bytes back; a removal and then the playlist's
+//       delete: gone from all three, no row of it left.
 // 3. A save made of playlist edits alone builds exportLibrary.db and m.db on
 //    a scratch copy and puts each on the stick whole, whatever the number of
 //    edits (FormatWriteSession, sharedOneLibraryWriter()):
@@ -918,6 +929,9 @@ int main(int argc, char **argv)
             big.push_back(add(p1, b));
             scenarios.emplace_back("a playlist created, 300 added, one taken out", big);
         }
+        // These write a whole playlist more than once in the one save.
+        const std::set<std::string> writtenAgain{"add two at the top", "two playlists whose entries share a page",
+                                                 "a playlist created, 300 added, one taken out"};
         // Every scenario's answer is said before any is held against it, so
         // a failing run shows all that differ.
         struct Found
@@ -925,6 +939,8 @@ int main(int argc, char **argv)
             bool same = false;
             bool sameBut = false;
             bool readSame = false;
+            bool again = false;
+            bool noLarger = false;
         };
         std::vector<Found> found;
         int k = 0;
@@ -959,15 +975,128 @@ int main(int argc, char **argv)
             const bool readSame = playlistsRead(one / "PIONEER") == playlistsRead(all / "PIONEER");
             std::cerr << "  " << name << ": the same bytes " << same << ", but for the sequence numbers " << sameBut
                       << ", read the same " << readSame << "\n";
-            found.push_back({same, sameBut, readSame});
+            found.push_back({same, sameBut, readSame, writtenAgain.contains(name), allBytes.size() <= eachBytes.size()});
         }
         for (const Found &f : found) {
             assert(f.readSame && "the reader reads the same playlists from both");
+            if (f.again) {
+                assert(f.noLarger && "one save leaves no larger a file than one for each change");
+                continue;
+            }
             assert(f.sameBut && "nothing differs but the sequence numbers");
             assert(f.same && "and not those either");
         }
-        std::cout << "case 1 (eight saves of several playlist changes: export.pdb the bytes of the same changes saved "
-                     "one by one, and read the same) OK\n";
+        std::cout << "case 1 (eight saves of several playlist changes: export.pdb reads as after the same changes saved "
+                     "one by one, the same bytes where no playlist is written twice) OK\n";
+    }
+
+    // 1b. Many removals from one playlist in one save (#599).
+    if (wanted("1b")) {
+        enum class Way { Plain, TrackDeletedBetween, NoRoom };
+        for (const Way way : {Way::Plain, Way::TrackDeletedBetween, Way::NoRoom}) {
+            const fs::path stick = rekordboxStick(anonymized, "held_saves_many_" + std::to_string(static_cast<int>(way)));
+            const fs::path pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+            const QString pioneer = pathToQString(stick / "PIONEER");
+            const Library library = libraryOf(stick);
+            const auto &[name, files] = library.playlists.at(0);
+            assert(files.size() > 200 && std::set<std::string>(files.begin(), files.end()).size() == files.size()
+                   && "precondition: a long playlist, each track once");
+            if (way == Way::NoRoom) {
+                // The entries' last page not leading to the table's empty
+                // one: no page is started there.
+                std::string bytes = testing::fileBytes(pdb);
+                const auto u32At = [&](size_t at) {
+                    std::uint32_t v = 0;
+                    for (int i = 3; i >= 0; --i) {
+                        v = v << 8 | static_cast<unsigned char>(bytes[at + static_cast<size_t>(i)]);
+                    }
+                    return v;
+                };
+                bool shut = false;
+                for (std::uint32_t t = 0; t < u32At(8); ++t) {
+                    if (u32At(28 + 16 * t) == 8) {
+                        const size_t link = size_t(u32At(4)) * u32At(28 + 16 * t + 12) + 12;
+                        bytes[link] = static_cast<char>(bytes[link] ^ 1);
+                        shut = true;
+                    }
+                }
+                assert(shut);
+                std::ofstream(pdb, std::ios::binary | std::ios::trunc) << bytes;
+            }
+            const std::string before = testing::fileBytes(pdb);
+            const auto fileOn = [&](const std::string &file) { return pathToUtf8(stick / pathFromUtf8(file)); };
+            std::vector<std::string> order = files;
+            Changes changes;
+            bool ran = false;
+            if (way == Way::NoRoom) {
+                // Rows held already when the refusal comes.
+                changes.push_back(std::make_shared<RenamePlaylistChange>(pioneer, QString(), library.playlists.at(1).first,
+                                                                         "Renamed Before", RekordboxOnly));
+            }
+            for (size_t i = 0; i < 100; ++i) {
+                const size_t at = i % 2 == 0 ? 0 : order.size() / 2;
+                changes.push_back(std::make_shared<RemoveFromPlaylistChange>(pioneer, QString(), name, fileOn(order[at]),
+                                                                             QStringLiteral("t"), RekordboxOnly));
+                order.erase(order.begin() + static_cast<std::ptrdiff_t>(at));
+                if (way == Way::TrackDeletedBetween && i == 49) {
+                    // As a track's deletion does it, with its own writer.
+                    const std::string doomed = order[3];
+                    const size_t left = order.size();
+                    order.erase(order.begin() + 3);
+                    changes.push_back(std::make_shared<OpensItself>(
+                        pioneer,
+                        [doomed, left, name = name](PdbRowWriter &rows) {
+                            const auto ids = rows.trackIdsWithFilePath("/" + doomed);
+                            if (ids.size() != 1) {
+                                return false;
+                            }
+                            bool seen = false;
+                            for (const auto &n : rows.playlistTree()) {
+                                seen = seen || (n.name == name && rows.playlistTrackIds(n.id).size() == left);
+                            }
+                            for (const auto &[playlist, leaving] : rows.playlistsHoldingAnyOf({ids.front()})) {
+                                rows.removePlaylistEntries(playlist, leaving);
+                            }
+                            return seen && rows.removeTracks({ids.front()}).size() == 1;
+                        },
+                        &ran));
+                }
+            }
+            const std::string last = order.back();
+            changes.push_back(std::make_shared<MoveInPlaylistChange>(pioneer, QString(), name, fileOn(last), QStringLiteral("t"), 0,
+                                                                     RekordboxOnly));
+            order.pop_back();
+            order.insert(order.begin(), last);
+
+            const SaveLoopResult saved = save(changes, pioneer, QString());
+            if (way == Way::NoRoom) {
+                assert(!saved.error.isEmpty() && saved.rolledBack);
+                assert(testing::fileBytes(pdb) == before && "no room for the playlist: the save went back whole");
+                continue;
+            }
+            requireSaved(saved);
+            assert(saved.appliedIds.size() == static_cast<int>(changes.size()));
+            assert(ran == (way == Way::TrackDeletedBetween));
+            const Library after = libraryOf(stick);
+            const auto list = std::find_if(after.playlists.begin(), after.playlists.end(),
+                                           [n = name](const auto &p) { return p.first == n; });
+            assert(list != after.playlists.end() && list->second == order && "each removal and the move, in their order");
+            const auto pagesOf = [](const std::string &bytes) {
+                return static_cast<unsigned char>(bytes[12]) | static_cast<unsigned char>(bytes[13]) << 8;
+            };
+            const int started = pagesOf(testing::fileBytes(pdb)) - pagesOf(before);
+            std::cerr << "  100 removals and a move" << (ran ? ", a track deleted between" : "") << ": " << started
+                      << " pages started\n";
+            if (way == Way::Plain) {
+                assert(started == 1 && "the playlist is written anew once");
+            } else {
+                // Once before the deletion, once by it, once after it:
+                // what has landed is never written over.
+                assert(started == 3);
+            }
+        }
+        std::cout << "case 1b (100 removals and a new order in one save: the playlist written anew once; with no room, "
+                     "the save back whole) OK\n";
     }
 
     // 2a. Browse's edits with a change between them that opens the file.
@@ -1071,14 +1200,15 @@ int main(int argc, char **argv)
         }
         assert(playlistInThree(held, "Q1") == (InThree{{"<none>"}, {"<none>"}, {"<none>"}}) && "Q1 renamed in all three");
         assert(playlistInThree(each, "Q One") == expected);
-        assert(exportPdbOf(held.pioneer) == exportPdbOf(each.pioneer) && "export.pdb the bytes of the changes saved one by one");
+        assert(playlistsRead(held.pioneer) == playlistsRead(each.pioneer) && "export.pdb reads as after the changes saved one by one");
+        assert(exportPdbOf(held.pioneer).size() <= exportPdbOf(each.pioneer).size());
         bool rated = false;
         for (const auto &t : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(held.pioneer)).readAll()) {
             rated = rated || (t.filePath == held.file(A01) && t.rating.value_or(0) == 4);
         }
         assert(rated && "the change between kept its rating");
         std::cout << "case 2a (Browse's edits with a change between them that opens export.pdb: it sees the held rows, "
-                     "the playlists alike in all three libraries, export.pdb the bytes of the changes saved one by one) OK\n";
+                     "the playlists alike in all three libraries, export.pdb as after the changes saved one by one) OK\n";
     }
 
     // 2b. The held rows not written, for each of the writer's three
@@ -1253,6 +1383,66 @@ int main(int argc, char **argv)
         assert(infrastructure::WorkCounters::instance().snapshot().pdbWriterCommits == commitsBefore);
         assert(exportPdbOf(s.pioneer) == pdbBefore);
         std::cout << "case 2f (after a save that went back, landing the held rows does nothing) OK\n";
+    }
+
+    // 2g. One playlist changed five times in one save, and one changed and
+    //     then deleted (#599).
+    if (wanted("2g")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_five_edits");
+        const std::string pdbBefore = exportPdbOf(s.pioneer);
+        const InThree q1Before = playlistInThree(s, "Q1");
+        // Rows of the playlist entries, those deleted counted (`all`) or not.
+        const auto entryRows = [&](bool all) {
+            const std::string bytes = exportPdbOf(s.pioneer);
+            const auto u32At = [&](size_t at) {
+                std::uint32_t v = 0;
+                for (int i = 3; i >= 0; --i) {
+                    v = v << 8 | static_cast<unsigned char>(bytes[at + static_cast<size_t>(i)]);
+                }
+                return v;
+            };
+            const size_t lenPage = u32At(4);
+            std::uint32_t rows = 0;
+            for (size_t base = lenPage; base + lenPage <= bytes.size(); base += lenPage) {
+                const std::uint32_t word = u32At(base + 24);
+                if (u32At(base + 8) == 8 && (word >> 24 & 0x40) == 0) {
+                    rows += all ? word & 0x1FFF : word >> 13 & 0x7FF;
+                }
+            }
+            return rows;
+        };
+        const std::uint32_t allBefore = entryRows(true);
+        const std::uint32_t presentBefore = entryRows(false);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const SaveLoopResult saved = save(
+            {std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A02), QStringLiteral("a02"), All),
+             std::make_shared<MoveInPlaylistChange>(p, e, "Q1", s.file(A05), QStringLiteral("a05"), 0, All),
+             std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All, 1),
+             std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All),
+             std::make_shared<MoveInPlaylistChange>(p, e, "Q1", s.file(A04), QStringLiteral("a04"), 1, All)},
+            p, e);
+        requireSaved(saved);
+        assert(saved.appliedIds.size() == 5);
+        const std::vector<std::string> order{"a05.mp3", "a04.mp3", "a10.mp3", "a01.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{order, order, order}) && "one order in all three libraries");
+        assert(entryRows(false) == presentBefore - 1);
+        std::cerr << "  five edits of Q1: " << entryRows(true) - allBefore << " rows added\n";
+        assert(entryRows(true) == allBefore + 5 && "four rows for the first removal, one for the track added");
+        requireSaved(testing::undoSave(saved, p, e));
+        assert(exportPdbOf(s.pioneer) == pdbBefore && "Undo: export.pdb the bytes it was");
+        assert(playlistInThree(s, "Q1") == q1Before && "Undo: Q1 as it was in all three");
+
+        requireSaved(save({std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A02), QStringLiteral("a02"), All),
+                           std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All),
+                           deleteOf(p, e, {"Q1"}, All)},
+                          p, e));
+        assert(playlistInThree(s, "Q1") == (InThree{{"<none>"}, {"<none>"}, {"<none>"}}));
+        assert(entryRows(false) == presentBefore - 5 && "no row of the deleted playlist is left");
+        const std::vector<std::string> f1a{"b01.mp3", "c01.mp3"};
+        assert(playlistInThree(s, "F1/F1A") == (InThree{f1a, f1a, f1a}) && "the other playlist is as it was");
+        std::cout << "case 2g (five edits of one playlist in one save: one order in all three libraries, written anew "
+                     "once, Undo; removals and then its delete) OK\n";
     }
 
     const std::string oneLibraryCopy = "onelibrary update(s) to a local scratch copy first";

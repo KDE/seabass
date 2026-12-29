@@ -9,6 +9,8 @@
 // with Seabass must give rekordbox's page back, byte for byte. Then the
 // rules around it: a new group, a track already there, and, against a
 // reference export rekordbox made for this, a new page and a removal.
+// Last, a playlist changed many times before one commit (#599): written
+// anew once, its rows used again after that.
 
 #include <algorithm>
 #include <cassert>
@@ -17,6 +19,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -429,6 +433,137 @@ int main(int argc, char **argv)
             assert(indices[i] == i + 1);
         }
         std::cout << "case 8 (two new pages past the end of the file, the playlist in order) OK\n";
+    }
+
+    if (argc > 2) {
+        const std::string anonymized = readFile(seabass::pathFromUtf8(argv[2]));
+        // The file's next unused page: one higher for each page started.
+        const auto nextUnused = [](const std::string &b) { return u32(b, 12); };
+        // The last page of the playlist entries, where rows are added.
+        const auto lastEntriesPage = [](const std::string &b) {
+            for (uint32_t t = 0; t < u32(b, 8); ++t) {
+                if (u32(b, 28 + 16 * t) == 8) {
+                    return u32(b, 28 + 16 * t + 12);
+                }
+            }
+            assert(false && "export.pdb has playlist entries");
+            return 0u;
+        };
+        // Every playlist's tracks in their order, but for one playlist's.
+        const auto othersThan = [](const PdbRowWriter &w, uint32_t but) {
+            std::map<uint32_t, std::vector<uint32_t>> lists;
+            for (const auto &n : w.playlistTree()) {
+                if (!n.isFolder && n.id != but) {
+                    lists[n.id] = w.playlistTrackIds(n.id);
+                }
+            }
+            return lists;
+        };
+        const uint32_t playlist = 28;
+
+        // 9. A hundred tracks taken out of a playlist of 253, each an edit
+        //    of its own, then a new order, a track added again and one more
+        //    taken out, all before one commit: one new page, not one for
+        //    each edit. Each edit reads the order the one before it left.
+        {
+            writeFile(pdb, anonymized);
+            PdbRowWriter writer(seabass::pathToUtf8(pdb));
+            std::vector<uint32_t> order = writer.playlistTrackIds(playlist);
+            assert(order.size() == 253 && std::set<uint32_t>(order.begin(), order.end()).size() == 253
+                   && "precondition: 253 tracks, each once");
+            const auto others = othersThan(writer, playlist);
+            std::vector<uint32_t> gone;
+            for (size_t i = 0; i < 100; ++i) {
+                // From the front, the back and the middle in turn.
+                const size_t at = i % 3 == 0 ? 0 : i % 3 == 1 ? order.size() - 1 : order.size() / 2;
+                gone.push_back(order[at]);
+                order.erase(order.begin() + static_cast<std::ptrdiff_t>(at));
+                assert(writer.removePlaylistEntries(playlist, {gone.back()}) == 1);
+                writer.endEdit();
+                assert(writer.playlistTrackIds(playlist) == order && "the next edit sees this one");
+            }
+            writer.buildIndexForTesting();
+            std::reverse(order.begin(), order.end());
+            assert(writer.reorderPlaylist(playlist, order));
+            writer.endEdit();
+            assert(writer.playlistTrackIds(playlist) == order);
+            assert(!writer.reorderPlaylist(playlist, order) && "in that order already");
+            assert(writer.appendPlaylistEntries(playlist, {gone.front()}) == 1);
+            order.push_back(gone.front());
+            writer.endEdit();
+            assert(writer.removePlaylistEntries(playlist, {order[5]}) == 1);
+            order.erase(order.begin() + 5);
+            writer.endEdit();
+            writer.buildIndexForTesting();
+            assert(writer.appendPlaylistEntries(playlist, {order.front()}) == 0 && "in it already");
+            assert(writer.indexMismatchForTesting().empty());
+            assert(writer.commit());
+
+            const std::string after = readFile(pdb);
+            std::cerr << "  pages started: " << nextUnused(after) - nextUnused(anonymized) << "\n";
+            assert(nextUnused(after) - nextUnused(anonymized) == 1 && "the playlist was written anew once");
+            const uint32_t page = lastEntriesPage(after);
+            const Counters c = countersOf(after, page);
+            assert(c.rowOffsets == 253 && "252 rows for the first removal, one for the track added again");
+            assert(c.rows == 153 && order.size() == 153 && freeRuleHolds(after, page));
+            // The rows left are the page's first, numbered from 1.
+            for (uint32_t i = 0; i < c.rows; ++i) {
+                const size_t row = LenPage * page + 40 + i * 12;
+                assert(u32(after, row) == i + 1 && u32(after, row + 4) == order[i] && u32(after, row + 8) == playlist);
+            }
+            PdbRowWriter read(seabass::pathToUtf8(pdb));
+            assert(read.playlistTrackIds(playlist) == order);
+            assert(othersThan(read, playlist) == others && "no other playlist changed");
+
+            // What a commit has written is on the stick: the next save
+            // leaves those rows' bytes and writes the playlist anew.
+            assert(read.removePlaylistEntries(playlist, {order.front()}) == 1);
+            order.erase(order.begin());
+            assert(read.commit());
+            const std::string next = readFile(pdb);
+            assert(nextUnused(next) - nextUnused(after) == 1);
+            assert(next.compare(LenPage * page + 40, 253 * 12, after, LenPage * page + 40, 253 * 12) == 0
+                   && "rows an earlier save wrote are never written over");
+            assert(countersOf(next, page).rows == 0);
+            assert(PdbRowWriter(seabass::pathToUtf8(pdb)).playlistTrackIds(playlist) == order);
+            std::cout << "case 9 (100 removals, a new order, an add and a removal in one save: one new page) OK\n";
+        }
+
+        // 10. No room to write the playlist anew (the last page does not
+        //     lead to the table's empty one): found out at the first
+        //     removal, before a byte changes. Once written anew, a removal
+        //     and a new order need no room.
+        {
+            std::string shut = anonymized;
+            const size_t link = LenPage * lastEntriesPage(shut) + 12;
+            put32(shut, link, u32(shut, link) + 1);
+            writeFile(pdb, shut);
+            PdbRowWriter full(seabass::pathToUtf8(pdb));
+            std::vector<uint32_t> order = full.playlistTrackIds(playlist);
+            bool refused = false;
+            try {
+                full.removePlaylistEntries(playlist, {order.front()});
+            } catch (const PdbPageFull &) {
+                refused = true;
+            }
+            assert(refused && full.bufferForTesting() == shut && !full.hasEdits());
+
+            writeFile(pdb, anonymized);
+            PdbRowWriter writer(seabass::pathToUtf8(pdb));
+            assert(writer.removePlaylistEntries(playlist, {order.front()}) == 1);
+            order.erase(order.begin());
+            writer.endEdit();
+            std::string &buffer = writer.bufferForTesting();
+            const size_t lastLink = LenPage * lastEntriesPage(buffer) + 12;
+            put32(buffer, lastLink, u32(buffer, lastLink) + 1);
+            assert(writer.removePlaylistEntries(playlist, {order.back()}) == 1);
+            order.pop_back();
+            writer.endEdit();
+            std::reverse(order.begin(), order.end());
+            assert(writer.reorderPlaylist(playlist, order));
+            assert(writer.playlistTrackIds(playlist) == order);
+            std::cout << "case 10 (no room: refused before a byte changed; none needed after the first) OK\n";
+        }
     }
 
     fs::remove_all(dir);
