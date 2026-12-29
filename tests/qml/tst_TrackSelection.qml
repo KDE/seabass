@@ -285,6 +285,84 @@ TestCase {
         compare(t.tracks.selectedCount, 1, "the keys are the list's again");
     }
 
+    // The line lies over the last rows; the list can be scrolled until they
+    // are clear of it, one that fits without scrolling too. No row moves
+    // when the line comes or goes, scrolled or not.
+    function test_theLastRowScrollsClearOfTheLine_data() {
+        return [{tag: "8 rows, 12 pt", rows: 8, pointSize: 12}, {tag: "8 rows, 14 pt", rows: 8, pointSize: 14},
+                {tag: "30 rows, 12 pt", rows: 30, pointSize: 12}];
+    }
+    function test_theLastRowScrollsClearOfTheLine(data) {
+        SystemFontMetrics.generalPointSizeOverride = data.pointSize;
+        const t = makePage(data.rows);
+        const line = findChild(t.page, "selectionLine");
+        const fits = data.rows === 8;
+        const last = data.rows - 1;
+        const yOf = index => trackRow(t, index).mapToItem(t.list, 0, 0).y;
+        function turnTo(end, delta) {
+            for (let i = 0; i < 60 && Math.abs(t.list.contentY - end()) > 0.5; ++i) {
+                mouseWheel(t.list, 300, 100, 0, delta);
+                tryCompare(t.list, "moving", false);
+            }
+            fuzzyCompare(t.list.contentY, end(), 0.5);
+        }
+        const bottom = () => t.list.originY + t.list.contentHeight + t.list.bottomMargin - t.list.height;
+        t.page.openDetails(trackRow(t, 0));
+        clickRow(t, 1);
+        compare(t.list.interactive, !fits);
+        const y = yOf(2);
+        clickRow(t, 2, Qt.LeftButton, Qt.ControlModifier);
+        settle(t);
+        compare(line.visible, true);
+        compare(yOf(2), y, "the row clicked stays as the line comes");
+        compare(t.list.interactive, true);
+
+        turnTo(bottom, -120);
+        settle(t);
+        const row = trackRow(t, last);
+        verify(yOf(last) + row.height <= line.y, "clear of the line: " + (yOf(last) + row.height) + " of " + line.y);
+        const lastY = yOf(last);
+        mouseClick(row, 200, row.height / 2);
+        compare(selectedId(t), String(data.rows));
+        compare(line.visible, false);
+        settle(t);
+        compare(yOf(last), lastY, "and stays as the line goes");
+        clickRow(t, last - 1, Qt.LeftButton, Qt.ControlModifier);
+        settle(t);
+        compare(yOf(last), lastY, "and as it comes again");
+        clickRow(t, last);
+        settle(t);
+        compare(yOf(last), lastY);
+
+        // Scrolled back, the list is as it was before.
+        turnTo(() => t.list.originY, 120);
+        compare(t.list.bottomMargin, 80);
+        compare(t.list.interactive, !fits);
+    }
+
+    // Right after a turn of the wheel, before the list has moved: it comes
+    // to rest, and the next click counts (#601).
+    function test_theLineComesAndGoesAsTheWheelTurns() {
+        SystemFontMetrics.generalPointSizeOverride = 12;
+        for (const rows of [8, 30]) {
+            const t = makePage(rows);
+            t.page.openDetails(trackRow(t, 0));
+            clickRow(t, 1);
+            for (const delta of [-120, 120]) {
+                mouseWheel(t.list, 300, 100, 0, delta);
+                t.tracks.selectAll();
+                tryCompare(t.list, "moving", false);
+                mouseWheel(t.list, 300, 100, 0, delta);
+                t.tracks.selectOnly("2");
+                tryCompare(t.list, "moving", false);
+                clickRow(t, 3);
+                compare(selectedId(t), "4");
+            }
+            t.page.destroy();
+            wait(0);
+        }
+    }
+
     // What the actions get: the list's order, and no cues.
     function test_theSelectedTracksAsTheActionsGetThem() {
         const t = makePage(12);

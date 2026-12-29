@@ -8169,8 +8169,9 @@ Page {
 
             ListView {
                 // Room to scroll the last row clear of the Save overlay
-                // (bottom right), and of an import's or a save's open panel.
-                bottomMargin: Math.max(80, playlistSidebar.coveredByPanel)
+                // (bottom right), of an import's or a save's open panel, and
+                // of the line that says how many are selected.
+                bottomMargin: Math.max(80, playlistSidebar.coveredByPanel + selectionRoom)
                 // The panel gone, a list scrolled into that room comes back.
                 onBottomMarginChanged: {
                     const y = root.clampListY(contentY);
@@ -8188,7 +8189,21 @@ Page {
                 // default (320 px).
                 cacheBuffer: root.rowSizeStop === 4 ? height : 320
                 // Not draggable when everything already fits, in sight.
-                interactive: contentHeight > height - playlistSidebar.coveredByPanel
+                interactive: contentHeight > height - playlistSidebar.coveredByPanel - selectionRoom
+                // The room for selectionLine. It comes with the line, but does
+                // not go with it while the list is scrolled into it: the rows
+                // would move under the pointer that clicked one. It goes once
+                // the list is scrolled back.
+                property real selectionRoom: 0
+                function fitSelectionRoom() {
+                    const used = contentY > originY
+                        ? contentY - originY + height - contentHeight - playlistSidebar.coveredByPanel : 0;
+                    if (selectionLine.room > selectionRoom || used <= selectionLine.room) {
+                        selectionRoom = selectionLine.room;
+                    }
+                }
+                onContentYChanged: fitSelectionRoom()
+                onContentHeightChanged: fitSelectionRoom()
                 // Ctrl + wheel zooms the rows, one stop per 120 units, and the
                 // row under the pointer stays under it. A plain wheel is not
                 // taken (acceptedModifiers), so the list flicks as always.
@@ -8272,8 +8287,13 @@ Page {
                     anchors.leftMargin: Theme.tightSpacing
                     // Clear of an open panel, and above the Save button where
                     // the list is too narrow for both side by side.
-                    anchors.bottomMargin: playlistSidebar.coveredByPanel + Theme.tightSpacing
+                    readonly property real ownMargin: Theme.tightSpacing
                         + (trackListView.width < selectionLine.width + Theme.scaled(240) ? Theme.scaled(72) : 0)
+                    anchors.bottomMargin: playlistSidebar.coveredByPanel + selectionLine.ownMargin
+                    // What the list needs at its end to scroll clear of it.
+                    readonly property real room: selectionLine.count > 1
+                        ? selectionLine.height + selectionLine.ownMargin + Theme.tightSpacing : 0
+                    onRoomChanged: trackListView.fitSelectionRoom()
                     width: Math.min(selectionLineRow.implicitWidth + 2 * Theme.scaled(10), parent.width - 2 * Theme.tightSpacing)
                     height: selectionLineRow.implicitHeight + 2 * Theme.tightSpacing
                     radius: Theme.cornerRadius
