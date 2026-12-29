@@ -34,6 +34,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/edit/stick_full.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
@@ -319,18 +320,58 @@ int main()
     }
 #endif
 
-    // Case 5: a note the stick will not take is said in the log, and the
-    // backup is still made.
+    // Case 5: a note the stick will not take stops the save before it
+    // writes what the record is of: cut off without it, Undo would not be
+    // offered. The log says it too.
     {
         const fs::path stick = freshStick(scratch, "no-note");
         const fs::path rb = stick / "PIONEER" / "rekordbox";
         const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(seabass::pathToUtf8(backupsOf(stick)));
         fs::create_directories(note / "in the way");  // a folder where the note has to go
         SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
-        assert(ctx.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "Cues"));
-        assert(recordIds(stick).size() == 2);  // the record, and the folder in the note's place
+        std::string said;
+        try {
+            ctx.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "Cues");
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+        assert(said.find("could not be written to the stick, so the save did not go on") != std::string::npos);
         assert(stickLog(stick).find("could not note the save in progress in") != std::string::npos);
-        std::cout << "case 5 (a note that cannot be written is logged, the backup stands) OK\n";
+        std::cout << "case 5 (a note that cannot be written stops the save, and is logged) OK\n";
+    }
+
+    // Case 5b: the same for the undo copy made before the first change. Its
+    // record goes again, and the note of an earlier unfinished save stays.
+    // A full stick is told by the type.
+    for (const int why : {EIO, ENOSPC}) {
+        const fs::path stick = freshStick(scratch, why == EIO ? "no-note-upfront" : "no-note-full");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        const std::string backups = seabass::pathToUtf8(backupsOf(stick));
+        std::string unfinished;
+        {
+            SaveContext earlier(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            assert(earlier.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "Unfinished"));
+            unfinished = earlier.backupIdOf(seabass::pathToUtf8(rb / "export.pdb"));
+        }
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        seabass::infrastructure::setDurableStepFailureForTests(
+            [why](const std::string &path, seabass::infrastructure::DurableStep) {
+                return path.find(".save-in-progress") != std::string::npos ? why : 0;
+            });
+        bool stopped = false;
+        bool full = false;
+        try {
+            ctx.backupAllNow({{seabass::pathToUtf8(rb / "export.pdb"), "Cues"}});
+        } catch (const std::exception &e) {
+            stopped = true;
+            full = seabass::gui::isStickFull(e);
+        }
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        assert(stopped && full == (why == ENOSPC));
+        assert(recordIds(stick) == std::vector<std::string>{unfinished} && !ctx.hasBackups());
+        assert(seabass::infrastructure::backup::interruptedSaveRecords(backups) == std::vector<std::string>{unfinished});
+        std::cout << "case 5b (no note, no save, " << (full ? "stick full" : "write error") << ") OK\n";
     }
 
     // Case 6: releasing space when the stick is tight takes an earlier
