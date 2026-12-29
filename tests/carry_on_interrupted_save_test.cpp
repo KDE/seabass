@@ -6438,7 +6438,7 @@ int main(int argc, char **argv)
                 if (found == "as left") {
                     check(asked.isEmpty(), c + ": every file is proven, so it does not ask: " + asked.toStdString());
                 } else {
-                    check(asked.startsWith(CannotTell) && asked.contains(QStringLiteral("after the interrupted save"))
+                    check(asked.startsWith(CannotTell + QStringLiteral("this was changed: ")) && asked.endsWith(PutBack)
                               && !asked.contains(QStringLiteral("since that save")) && !asked.contains(QStringLiteral("by a player")),
                           c + ": it asks, and says why: " + asked.toStdString() + said(first, "error").toStdString());
                     check(stick.lines() == std::vector<int>{1, 1, 1} && session->canUndo(), c + ": nothing is written before the yes");
