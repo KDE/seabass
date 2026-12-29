@@ -6,6 +6,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "domain/metadata_merge.hpp"
@@ -115,12 +116,11 @@ void laterEditWinsWhenNothingElseSeparatesThem()
     assert(!takeIncomingPlayCount(std::optional<int>(9), std::optional<int>(2), Older, Newer));
 }
 
-void anUnknownTimeNeverBeatsAKnownOne()
+void anUnknownTimeBeatsNothingAndLosesToNothing()
 {
-    // A reading we could not date must not overwrite work we can. It
-    // loses to any real timestamp, in both directions of the comparison.
+    // Neither side goes over the other by itself (#658).
     assert(!takeIncomingComment("New note", "Old note", Unknown, Older));
-    assert(takeIncomingComment("New note", "Old note", Older, Unknown));
+    assert(!takeIncomingComment("New note", "Old note", Older, Unknown));
     assert(!takeIncomingCues(cueSet(3, 5000.0), cueSet(3, 1000.0), Unknown, Older));
 }
 
@@ -131,6 +131,51 @@ void aTieLeavesWhatIsThereAlone()
     assert(!takeIncomingComment("New note", "Old note", Older, Older));
     assert(!takeIncomingCues(cueSet(3, 5000.0), cueSet(3, 1000.0), Older, Older));
     assert(!takeIncomingComment("New note", "Old note", Unknown, Unknown));
+}
+
+// #658: where only the order would decide and is not known, weigh() says so.
+void onlyTheOrderIsAsked()
+{
+    using seabass::domain::orderKnown;
+    using seabass::domain::weigh;
+    constexpr std::int64_t Hour = 3600;
+    assert(orderKnown(Older, Newer) && orderKnown(Older + 60, Older));
+    assert(!orderKnown(Unknown, Older) && !orderKnown(Older, Unknown) && !orderKnown(Unknown, Unknown));
+    assert(!orderKnown(Older, Older) && "a player that leaves the date of the library");
+    assert(!orderKnown(Older + Hour, Older) && !orderKnown(Older, Older + 2 * Hour + 1) && "summer time, a trip");
+    assert(orderKnown(Older + 15 * Hour, Older) && "further than any time zone");
+
+    const auto comment = [](const std::string &incoming, const std::string &existing, std::int64_t at, std::int64_t there) {
+        const auto weighed = weigh(at, there, [&](std::int64_t a, std::int64_t b) { return takeIncomingComment(incoming, existing, a, b); });
+        return std::pair(weighed.takes, weighed.unsure);
+    };
+    using Is = std::pair<bool, bool>;  // takes, unsure
+    assert(comment("New", "Old", Newer, Older) == Is(true, false));
+    assert(comment("New", "Old", Older, Newer) == Is(false, false));
+    const std::vector<std::pair<std::int64_t, std::int64_t>> notTold = {
+        {Unknown, Older}, {Older, Unknown}, {Older, Older}, {Older + Hour, Older}};
+    for (const auto &[at, there] : notTold) {
+        assert(comment("New", "Old", at, there) == Is(true, true));
+        assert(comment("Same", "Same", at, there) == Is(false, false) && "nothing to ask");
+        assert(comment("New", "", at, there) == Is(true, false) && "a blank is filled unasked");
+        assert(comment("", "Old", at, there) == Is(false, false));
+    }
+    // More cues decide without the order.
+    const auto cues = [](int incoming, int existing) {
+        const auto weighed = weigh(Unknown, Older, [&](std::int64_t a, std::int64_t b) {
+            return takeIncomingCues(cueSet(incoming, 5000.0), cueSet(existing), a, b);
+        });
+        return std::pair(weighed.takes, weighed.unsure);
+    };
+    assert(cues(4, 1) == Is(true, false) && cues(1, 4) == Is(false, false) && cues(3, 3) == Is(true, true));
+}
+
+void theHigherPlayCountIsTheLaterOne()
+{
+    for (const std::int64_t at : {Unknown, Older}) {
+        assert(takeIncomingPlayCount(std::optional<int>(9), std::optional<int>(2), at, Older));
+        assert(!takeIncomingPlayCount(std::optional<int>(2), std::optional<int>(9), at, Older));
+    }
 }
 
 // ---- the primitive itself -------------------------------------------
@@ -214,7 +259,9 @@ int main()
     moreCuesBeatsFewerHoweverRecent();
     cueCountOutranksTimeOnly();
     laterEditWinsWhenNothingElseSeparatesThem();
-    anUnknownTimeNeverBeatsAKnownOne();
+    anUnknownTimeBeatsNothingAndLosesToNothing();
+    onlyTheOrderIsAsked();
+    theHigherPlayCountIsTheLaterOne();
     aTieLeavesWhatIsThereAlone();
     takeIncomingFieldOrdersItsThreeSteps();
     std::cout << "metadata_merge_test passed\n";

@@ -40,8 +40,9 @@ struct MetadataSource
     // no such thing: without a UUID it is the label and the capacity.
     std::string strongId;
     // When this stick's catalogs were last written, in seconds since the
-    // epoch, 0 when it could not be read. The merge rule's last step
-    // needs a date for the incoming side, and a catalog file's mtime is
+    // epoch, 0 when it is not known: then, and where the dates do not tell
+    // which is newer, only what replacesAsShown has is replaced (#658).
+    // The merge rule's last step needs a date for the incoming side, and a catalog file's mtime is
     // the only one a stick offers: cues live in the catalog databases,
     // so editing a cue touches that file and nothing else. Per-stick
     // rather than per-track, because nothing finer than that exists.

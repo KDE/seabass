@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <system_error>
@@ -77,17 +76,6 @@ bool canBeTimeOfChange(std::int64_t unix, std::int64_t now)
         }
     }
     return true;
-}
-
-bool canBeClockShift(std::int64_t apart)
-{
-    constexpr std::int64_t QuarterHourSeconds = 15 * 60;
-    constexpr std::int64_t LargestShiftSeconds = 14 * 60 * 60;
-    constexpr std::int64_t FatStepSeconds = 2;
-    const std::int64_t size = std::llabs(apart);
-    const std::int64_t rest = size % QuarterHourSeconds;
-    return size <= LargestShiftSeconds + FatStepSeconds
-        && (rest <= FatStepSeconds || QuarterHourSeconds - rest <= FatStepSeconds);
 }
 
 namespace

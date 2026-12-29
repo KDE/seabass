@@ -39,13 +39,38 @@ namespace seabass::domain
 //      the one is. Only decides when the two sets actually differ.
 //   3. Otherwise the later modification time wins.
 //
-// Ties keep what is already there. Two sides that disagree with nothing
-// to separate them are a coin toss, and a coin toss that rewrites data
-// on every run is worse than one that leaves it alone.
-//
 // Modification times are seconds since the epoch, 0 meaning "unknown".
-// An unknown time never beats a known one, so a reading we could not
-// take cannot silently overwrite work we can date.
+// Where they do not tell which side is later (orderKnown()), nothing here
+// takes the incoming value: a coin toss that rewrites data on every run is
+// worse than one that leaves it alone. weigh() says that it is one, for the
+// person to decide (#658). A play count is the exception: it only goes up,
+// so the higher one is the later one.
+
+// Whether two times tell which of two copies was changed later. Not when one
+// is unknown (a player without a clock wrote it), nor when they can be of one
+// file nobody touched: the XDJ-RX2 saves a cue to the analysis files alone, and
+// the date of the library stays.
+bool orderKnown(std::int64_t a, std::int64_t b);
+
+struct Weighed
+{
+    bool takes = false;   // the incoming value goes in, once it is agreed to where unsure
+    bool unsure = false;  // only the order would decide, and it is not known
+};
+
+// `takes(incomingModifiedAt, existingModifiedAt)`: one of the rules below.
+template<typename Rule>
+Weighed weigh(std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt, const Rule &takes)
+{
+    if (orderKnown(incomingModifiedAt, existingModifiedAt)) {
+        return {takes(incomingModifiedAt, existingModifiedAt), false};
+    }
+    // As if it were the later one, and the earlier one.
+    constexpr std::int64_t Earlier = 1'000'000;
+    constexpr std::int64_t Later = 2'000'000;
+    const bool ifLater = takes(Later, Earlier);
+    return {ifLater, ifLater && !takes(incomingModifiedAt, existingModifiedAt)};
+}
 
 // True when `incoming` should replace `existing` for a field that is
 // either present or absent: a rating, a comment, a play count.

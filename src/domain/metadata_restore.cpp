@@ -474,7 +474,11 @@ bool MetadataRestoreProposal::rekordboxTakesCues() const
             continue;
         }
         const std::vector<CuePoint> now = cuesNow(row);
-        if (!takeIncomingCues(rest(cues), rest(now), storedAt, stickModifiedAt, cuesToleranceMs)
+        const auto rule = [&](std::int64_t then, std::int64_t today) {
+            return takeIncomingCues(rest(cues), rest(now), then, today, cuesToleranceMs);
+        };
+        // Not known which is newer: agreed to with the tick.
+        if (!(cuesUnsure ? weigh(storedAt, stickModifiedAt, rule).takes : rule(storedAt, stickModifiedAt))
             && !cueSetsEqual(rest(cues), rest(now), cuesToleranceMs)) {
             return false;
         }
@@ -602,6 +606,7 @@ void takeCueSide(MetadataRestoreProposal &to, const MetadataRestoreProposal &fro
     to.cuesOffered = from.cuesOffered;
     to.cuesEngineShiftMs = from.cuesEngineShiftMs;
     to.cuesConflict = from.cuesConflict;
+    to.cuesUnsure = from.cuesUnsure;
     to.cuesToleranceMs = from.cuesToleranceMs;
     to.cuesFillAGap = from.cuesFillAGap;
     to.cueOrigins = from.cueOrigins;
@@ -780,8 +785,16 @@ ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
         gone.comment = comments.front();
         gone.moreComments.assign(std::next(comments.begin()), comments.end());
     }
-    gone.conflict = gone.conflict || gone.rating || !gone.comment.empty();
+    gone.orderUnknown = orderUnknown() && (gone.cues + gone.cueNames > 0 || gone.rating || !gone.comment.empty());
+    gone.conflict = gone.conflict || gone.rating || !gone.comment.empty() || gone.orderUnknown;
     return gone;
+}
+
+bool MetadataRestoreProposal::orderUnknown() const
+{
+    // Libraries that lost their cues have none that could be newer.
+    return (cuesOffered && cuesUnsure && cuesOnlyTo.empty()) || (ratingOffered && ratingUnsure)
+        || (commentOffered && commentUnsure);
 }
 
 int MetadataRestoreProposal::cuesAdded() const
@@ -883,6 +896,16 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         // the same three functions. One rule, applied from both ends.
         const StoredDates storedAt = stored->datesOfFields();
 
+        // For the lambdas below: not every compiler lets one capture a name
+        // of the loop's pair.
+        const Track *const here = stick;
+        const Track *const backedUp = stored;
+        // Whether another copy of the song has what `has` looks for.
+        const auto otherCopy = [&](const auto &has) {
+            const auto &takers = takenBy[backedUp];
+            return std::any_of(takers.begin(), takers.end(), [&](const Track *other) { return other != here && has(*other); });
+        };
+
         // ---- cues ----
         //
         // Neither side's stray cues take part. A memory cue at 0:00 is a
@@ -932,8 +955,15 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
         const bool unread = stick->cuesDamaged
             || std::any_of(stick->catalogRows.begin(), stick->catalogRows.end(),
                            [](const CatalogRowRef &row) { return row.cuesDamaged; });
-        if (!unread && takeIncomingCues(storedCues, stickCues, storedAt.cues, stickModifiedAt, toleranceMs)) {
+        const Weighed cues = weigh(storedAt.cues, stickModifiedAt, [&](std::int64_t then, std::int64_t now) {
+            return takeIncomingCues(storedCues, stickCues, then, now, toleranceMs);
+        });
+        const bool cuesOfACopy = cues.unsure && otherCopy([&](const Track &other) {
+            return cueSetsEqual(storedCues, splitCues(other, storedCues, backedUp->engineCues).cues, toleranceMs);
+        });
+        if (!unread && cues.takes && !cuesOfACopy) {
             proposal.cuesOffered = true;
+            proposal.cuesUnsure = cues.unsure;
             proposal.cues = storedCues;
             proposal.cuesEngineShiftMs = stored->storedEngineCueShiftMs;
         } else if (everyMatch && !proposal.cuesConflict) {
@@ -998,16 +1028,28 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
 
         // ---- rating ----
         proposal.ratingConflict = stick->rating && stored->rating && *stick->rating != *stored->rating;
-        if (takeIncomingRating(stored->rating, stick->rating, storedAt.rating, stickModifiedAt)) {
+        const Weighed rating = weigh(storedAt.rating, stickModifiedAt, [&](std::int64_t then, std::int64_t now) {
+            return takeIncomingRating(backedUp->rating, here->rating, then, now);
+        });
+        if (rating.takes && !(rating.unsure && otherCopy([&](const Track &other) { return other.rating == backedUp->rating; }))) {
             proposal.ratingOffered = true;
+            proposal.ratingUnsure = rating.unsure;
             proposal.rating = stored->rating;
         }
 
         // ---- comment ----
         proposal.commentConflict =
             !stick->comment.empty() && !stored->comment.empty() && stick->comment != stored->comment;
-        if (takeIncomingComment(stored->comment, stick->comment, storedAt.comment, stickModifiedAt)) {
+        const Weighed comment = weigh(storedAt.comment, stickModifiedAt, [&](std::int64_t then, std::int64_t now) {
+            return takeIncomingComment(backedUp->comment, here->comment, then, now);
+        });
+        // DeviceLibrary keeps the comment it has: nothing to ask there.
+        const bool noRoom = std::all_of(rows.begin(), rows.end(), [](const CatalogRowRef &row) { return row.format == "rekordbox"; });
+        if (comment.takes
+            && !(comment.unsure
+                 && (noRoom || otherCopy([&](const Track &other) { return other.comment == backedUp->comment; })))) {
             proposal.commentOffered = true;
+            proposal.commentUnsure = comment.unsure;
             proposal.comment = stored->comment;
         }
 

@@ -71,6 +71,8 @@ struct ReplacedValues
     // stick, or nothing tells from which: decided by hand, Select All leaves
     // the track. Never for a play count, which no one sets, or playlists.
     bool conflict = false;
+    // Which of the two is newer is not known (#658). A conflict as well.
+    bool orderUnknown = false;
     // Each cue, name, rating and comment of these by itself, to compare what
     // goes with what was said would go. Filled for a backup.
     std::set<std::string> each;
@@ -79,7 +81,8 @@ struct ReplacedValues
     // have: whoever read `said` has not agreed to it.
     bool goesBeyond(const ReplacedValues &said) const
     {
-        return (conflict && !said.conflict) || !std::includes(said.each.begin(), said.each.end(), each.begin(), each.end());
+        return (conflict && !said.conflict) || (orderUnknown && !said.orderUnknown)
+            || !std::includes(said.each.begin(), said.each.end(), each.begin(), each.end());
     }
     bool any() const
     {

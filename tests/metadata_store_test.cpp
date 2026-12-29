@@ -138,12 +138,13 @@ Track sampleTrack(const fs::path &stickRoot, const std::string &relative, const 
 // Three catalog dates, and they are the only dates the merge rule ever
 // compares. A stored row is dated with the catalog mtime of the stick
 // its value came from, not with the clock, so both sides of every
-// comparison below are one of these three. The wall clock does not
-// enter into it, which is what makes these cases deterministic.
+// comparison below are one of these. The wall clock does not
+// enter into it, which is what makes these cases deterministic. None is
+// a 1 January or still to come: those count as not known (#658).
 constexpr std::int64_t CatalogOld = 1'700'000'000;  // 2023
 constexpr std::int64_t CatalogMid = 1'750'000'000;  // 2025
-constexpr std::int64_t CatalogNew = 1'800'000'000;     // 2027
-constexpr std::int64_t CatalogNewest = 1'850'000'000;  // 2028
+constexpr std::int64_t CatalogNew = 1'775'000'000;     // March 2026
+constexpr std::int64_t CatalogNewest = 1'790'000'000;  // September 2026
 
 MetadataSource sourceFor(const fs::path &stickRoot, const std::string &label = "RV2",
                           std::int64_t catalogModifiedAt = CatalogMid)
@@ -406,7 +407,7 @@ int main()
         Track longer = looped;
         longer.cues[1].loopEndMs = 40000.0;
         // Edited after the loop was stored: the later edit wins a tie.
-        assert(store(metadata, {longer}, sourceFor(stick, "RV2", CatalogNew + 3600)).tracksUpdated == 1
+        assert(store(metadata, {longer}, sourceFor(stick, "RV2", CatalogNew + 3700)).tracksUpdated == 1
                && "a loop whose out point moved is another loop");
 
         Track drifted = longer;
@@ -1884,7 +1885,7 @@ int main()
         auto ageAuthored = [&] {
             sqlite3 *raw = nullptr;
             assert(sqlite3_open(pathToUtf8(db).c_str(), &raw) == SQLITE_OK);
-            assert(sqlite3_exec(raw, "UPDATE tracks SET authored_at = '2020-01-01T00:00:00Z'", nullptr, nullptr,
+            assert(sqlite3_exec(raw, "UPDATE tracks SET authored_at = '2020-02-02T00:00:00Z'", nullptr, nullptr,
                                 nullptr)
                    == SQLITE_OK);
             sqlite3_close(raw);
@@ -2482,7 +2483,7 @@ int main()
             track.rating = 4;
             store(metadata, {track}, sourceFor(stick, "RV2", Now));
             assert(storedOf("Alt").storedDates && storedOf("Alt").datesOfFields().cues == Before);
-            rawExec(agesDb, "UPDATE tracks SET authored_at = '2031-01-01T00:00:00Z' WHERE title = 'Alt'");
+            rawExec(agesDb, "UPDATE tracks SET authored_at = '2026-10-10T00:00:00Z' WHERE title = 'Alt'");
             // Only the genre keeps its date: no other build writes one (#368).
             seabass::domain::StoredDates rowDated = seabass::domain::StoredDates::all(storedOf("Alt").metadataModifiedAt);
             rowDated.genre = Before;
@@ -2641,14 +2642,19 @@ int main()
         // A stick without a date fills gaps and wins nothing, also not over
         // what another one without a date brought.
         backUp(track("Ohne", 5, "", {hotCue(1, 2500.0)}), 0);
-        row = backUp(track("Ohne", 2, "filled", {hotCue(1, 9000.0)}), 0);
+        // Only the person says which goes: the plan asks, store() keeps its own.
+        const auto undated = [&](const Track &one) {
+            store(metadata, {one}, sourceFor(stick, "RV2", 0));
+            const auto rows = metadata.readAll();
+            const auto plan = seabass::domain::planMetadataBackup({one}, rows, 0);
+            assert(plan.proposals.size() == 1 && plan.proposals[0].replaced.orderUnknown);
+            return *std::find_if(rows.begin(), rows.end(), [&](const Track &kept) { return kept.title == one.title; });
+        };
+        row = undated(track("Ohne", 2, "filled", {hotCue(1, 9000.0)}));
         assert(row.rating == 5 && row.comment == "filled" && row.cues[0].positionMs == 2500.0);
-        row = backUp(track("Ohne", 1, "other", {hotCue(1, 7000.0)}), 0);
+        row = undated(track("Ohne", 1, "other", {hotCue(1, 7000.0)}));
         assert(row.rating == 5 && row.comment == "filled" && row.cues[0].positionMs == 2500.0);
-        // Nor where the row's own date is unknown.
-        row.metadataModifiedAt = 0;
-        row.storedDates = seabass::domain::StoredDates{};
-        assert(seabass::domain::planMetadataBackup({track("Ohne", 1, "other", {hotCue(1, 7000.0)})}, {row}, 0).proposals.empty());
+        assert(row.metadataModifiedAt == 0 && row.datesOfFields().rating == 0 && "and is not dated with the clock (#658)");
         std::cout << "case 42 (every field has the date of the stick it came from) OK\n";
     }
 
@@ -2704,7 +2710,7 @@ int main()
 
         // A row an older Seabass wrote has one date: what is not changed keeps it.
         store(metadata, {track("Frueher", 3, "old")}, sourceFor(stick, "A", CatalogOld));
-        rawExec(changedDb, "UPDATE tracks SET rating = 5, authored_at = '2026-01-01T00:00:00Z' WHERE title = 'Frueher'");
+        rawExec(changedDb, "UPDATE tracks SET rating = 5, authored_at = '2026-02-02T00:00:00Z' WHERE title = 'Frueher'");
         const std::int64_t then = rowOf("Frueher").metadataModifiedAt;
         assert(then > CatalogMid && then < CatalogNew && rowOf("Frueher").datesOfFields().rating == then
                && rowOf("Frueher").datesOfFields().genre == CatalogOld && "only the genre keeps its own date");
@@ -2801,7 +2807,7 @@ int main()
             // A Seabass that does not know the table changed the row since.
             store(metadata, {track("Frueher", 3, "", 1000.0)}, from(StickA, CatalogOld));
             assert(!replaced(metadata, track("Frueher", 4, "", 1000.0), StickA, CatalogNew).conflict);
-            rawExec(originsDb, "UPDATE tracks SET rating = 5, authored_at = '2026-01-01T00:00:00Z' WHERE title = 'Frueher'");
+            rawExec(originsDb, "UPDATE tracks SET rating = 5, authored_at = '2026-02-02T00:00:00Z' WHERE title = 'Frueher'");
             assert(replaced(metadata, track("Frueher", 4, "", 1000.0), StickA, CatalogNew).conflict);
         }
 
@@ -3092,7 +3098,7 @@ int main()
         }
         // 1.0 writes the row (it moves authored_at, and knows no genre): the
         // genre stays with its own date and stick.
-        rawExec(genreDb, "UPDATE tracks SET rating = 1, authored_at = '2029-01-01T00:00:00Z' WHERE title = 'Datum'");
+        rawExec(genreDb, "UPDATE tracks SET rating = 1, authored_at = '2026-10-10T00:00:00Z' WHERE title = 'Datum'");
         {
             MetadataStore metadata(genreDb);
             const Track row = rowOf(metadata, "Datum");
@@ -3122,6 +3128,52 @@ int main()
             assert(rawText(genreDb, "SELECT count(*) FROM genres WHERE track_id NOT IN (SELECT id FROM tracks)") == "0");
         }
         std::cout << "case 48 (the genre backed up, in a store 1.0 shares) OK\n";
+    }
+
+    // ---- case 49: a stick whose date says nothing (#658) ----------------
+    {
+        const fs::path unknownDb = root / "unknown-date" / "metadata.db";
+        MetadataStore metadata(unknownDb);
+        const auto track = [&](const std::string &comment) {
+            Track one = sampleTrack(stick, "Contents/Kalte Nacht/Abend.mp3", "Abend");
+            one.comment = comment;
+            return one;
+        };
+        const auto row = [&] { return metadata.readAll().at(0); };
+        constexpr std::int64_t NewYear2017 = 1'483'243'200;
+        store(metadata, {track("before")}, sourceFor(stick, "RV2", CatalogMid));
+
+        // Backed up after an evening on a player without a clock, as the page
+        // does it: planned, shown, ticked.
+        const auto take = [&](const Track &one, std::int64_t at) {
+            const auto plan = seabass::domain::planMetadataBackup({one}, metadata.readAll(), at, metadata.knownOriginsFor("A"));
+            assert(plan.proposals.size() == 1 && plan.proposals[0].replaced.orderUnknown);
+            auto source = sourceFor(stick, "RV2", at);
+            source.strongId = "A";
+            // Unseen, the store keeps what it has.
+            const std::string had = row().comment;
+            store(metadata, {one}, source);
+            assert(row().comment == had);
+            source.replacesAsShown = {seabass::domain::ReplacedValues{}};
+            assert(store(metadata, {one}, source).leftAlone.size() == 1 && row().comment == had && "nor what the row did not say");
+            source.replacesAsShown = {plan.proposals[0].replaced};
+            assert(store(metadata, {one}, source).leftAlone.empty() && row().comment == one.comment);
+        };
+        take(track("in the club"), 0);
+        // Its own date is not known, and 1.0 takes it for old, as it did 2017.
+        assert(row().datesOfFields().comment == 0 && row().metadataModifiedAt == CatalogMid);
+        assert(rawText(unknownDb, "SELECT comment_at FROM field_dates") == "0");
+        assert(rawText(unknownDb, "SELECT version FROM schema_version") == "4");
+        // A later stick does not go over it unasked.
+        take(track("at home"), CatalogNew);
+        assert(row().datesOfFields().comment == CatalogNew);
+
+        // As an older Seabass stored it, dated 2017 as a whole.
+        rawExec(unknownDb, "DELETE FROM field_dates; UPDATE tracks SET authored_at = '2017-01-01T04:00:00Z'");
+        assert(row().datesOfFields().comment == 0 && row().metadataModifiedAt == 0);
+        take(track("another evening"), NewYear2017);
+        assert(rawText(unknownDb, "SELECT authored_at FROM tracks") == "1970-01-01T00:00:00Z");
+        std::cout << "case 49 (a stick whose date says nothing replaces nothing unasked) OK\n";
     }
 
     return 0;

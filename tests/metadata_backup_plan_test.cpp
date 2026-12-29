@@ -13,6 +13,7 @@
 #include "domain/unread_cues.hpp"
 
 using seabass::domain::CuePoint;
+using seabass::domain::KnownOrigins;
 using seabass::domain::MetadataBackupPlan;
 using seabass::domain::MetadataBackupProposal;
 using seabass::domain::planMetadataBackup;
@@ -1010,6 +1011,62 @@ int main()
         assert(engines.genreOffered && engines.replaced.genre == "House");
         assert(only(planMetadataBackup({both}, {}, StickWrittenRecently, {}, {}, same)).genreOffered && "new, with its genre");
         std::cout << "case genre (backed up by the merge rule, one genre in two spellings) OK\n";
+    }
+
+    // ---- which is newer is not known (#658) ------------------------
+    {
+        Track stored = storedTrack("Zwielicht");
+        stored.cues = {hotCue(1, 1000.0)};
+        stored.rating = 3;
+        stored.comment = "peak time";
+        stored.playCount = 5;
+        Track stick = stickTrack("Zwielicht");
+        stick.cues = {hotCue(1, 9000.0)};
+        stick.rating = 4;
+        stick.comment = "closing";
+        stick.playCount = 6;
+        const KnownOrigins own{"A", {{"7", ValueOrigins::all("A")}}, {}};
+        // A player without a clock, one that leaves the library's date, a
+        // changed time zone: listed, and for the person to tick.
+        for (const std::int64_t at : {std::int64_t(0), StoredAt, StoredAt - 3600}) {
+            const MetadataBackupProposal p = only(planMetadataBackup({stick}, {stored}, at, own));
+            assert(p.cuesOffered && p.ratingOffered && p.commentOffered && p.playCountOffered);
+            assert(p.replaced.orderUnknown && p.replaced.conflict && p.replaced.cues == 1 && p.replaced.rating == 3);
+        }
+        // So is a value in the backup that came from such a stick.
+        Track undated = stored;
+        undated.metadataModifiedAt = 0;
+        assert(only(planMetadataBackup({stick}, {undated}, StickWrittenRecently, own)).replaced.orderUnknown);
+        // Where the dates tell, nothing is different.
+        const MetadataBackupProposal newer = only(planMetadataBackup({stick}, {stored}, StickWrittenRecently, own));
+        assert(newer.cuesOffered && !newer.replaced.orderUnknown && !newer.replaced.conflict);
+        assert(planMetadataBackup({stick}, {stored}, StickWrittenLongAgo, own).proposals.empty());
+
+        // The same values, a blank filled, or more plays: nothing to ask.
+        Track same = stick;
+        same.cues = stored.cues;
+        same.rating = stored.rating;
+        same.comment = stored.comment;
+        const MetadataBackupProposal played = only(planMetadataBackup({same}, {stored}, 0, own));
+        assert(played.playCountOffered && !played.replaced.conflict && !played.commentOffered && !played.ratingOffered);
+        same.playCount = 4;
+        assert(planMetadataBackup({same}, {stored}, 0, own).proposals.empty() && "fewer plays are no news");
+
+        // What was shown without that word is not agreed to.
+        ReplacedValues shown = newer.replaced;
+        shown.conflict = true;
+        ReplacedValues now = shown;
+        now.orderUnknown = true;
+        assert(now.goesBeyond(shown) && !shown.goesBeyond(now));
+
+        // Two copies that differ for good: one is what the backup has, and
+        // the list settles.
+        Track copy = same;
+        copy.sourceId = "43";
+        copy.filePath = "/media/RV2/Contents/Compilations/Zwielicht.mp3";
+        copy.rating = 1;
+        assert(planMetadataBackup({same, copy}, {stored}, StoredAt, own).proposals.empty());
+        std::cout << "case unknown (listed for the person where nothing tells which is newer) OK\n";
     }
 
     return 0;

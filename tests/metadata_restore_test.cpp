@@ -1777,5 +1777,61 @@ int main()
         std::cout << "case genre twins (#474: no genre for files nothing tells apart) OK\n";
     }
 
+    // ---- which is newer is not known (#658) ------------------------
+    {
+        const auto onStick = [](double cueMs, int rating, const std::string &comment) {
+            Track one = stickTrack("Abend");
+            one.cues = {hotCue(1, cueMs)};
+            one.rating = rating;
+            one.comment = comment;
+            for (const char *format : {"rekordbox", "engine"}) {
+                seabass::domain::CatalogRowRef row{format, "42"};
+                row.cues = one.cues;
+                row.annotation.rating = one.rating;
+                row.annotation.comment = one.comment;
+                one.catalogRows.push_back(row);
+            }
+            return one;
+        };
+        Track stored = storedTrack("Abend");
+        stored.cues = {hotCue(1, 1000.0)};
+        stored.rating = 3;
+        stored.comment = "peak time";
+
+        for (const std::int64_t at : {std::int64_t(0), StoredAt, StoredAt + 7200}) {
+            const auto plan = planMetadataRestore({onStick(9000.0, 4, "closing")}, {stored}, at);
+            assert(plan.size() == 1 && plan[0].cuesOffered && plan[0].ratingOffered && plan[0].commentOffered);
+            assert(plan[0].orderUnknown() && plan[0].replaced(false).orderUnknown && plan[0].replaced(false).conflict);
+        }
+        Track undated = stored;
+        undated.metadataModifiedAt = 0;
+        assert(planMetadataRestore({onStick(9000.0, 4, "closing")}, {undated}, StickWrittenRecently).at(0).orderUnknown());
+
+        // Where the dates tell, or there is nothing to replace, as before.
+        const auto older = planMetadataRestore({onStick(9000.0, 4, "closing")}, {stored}, StickWrittenLongAgo);
+        assert(older.size() == 1 && older[0].cuesOffered && !older[0].orderUnknown() && !older[0].replaced(false).orderUnknown);
+        assert(planMetadataRestore({onStick(9000.0, 4, "closing")}, {stored}, StickWrittenRecently).empty());
+        assert(planMetadataRestore({onStick(1000.0, 3, "peak time")}, {stored}, 0).empty());
+        Track lost = stickTrack("Abend");
+        lost.catalogRows = {seabass::domain::CatalogRowRef{"rekordbox", "42"}, seabass::domain::CatalogRowRef{"engine", "42"}};
+        const auto gap = planMetadataRestore({lost}, {stored}, 0);
+        assert(gap.size() == 1 && gap[0].cuesFillAGap && !gap[0].orderUnknown() && !gap[0].replaced(false).conflict);
+
+        // Two copies that differ for good, one as the backup has it: the
+        // other is not asked about at every look.
+        Track copy = onStick(9000.0, 1, "for the radio");
+        copy.sourceId = "43";
+        copy.filePath = "/media/RV2/Contents/Compilations/Abend.mp3";
+        for (const std::int64_t at : {std::int64_t(0), StoredAt}) {
+            assert(planMetadataRestore({onStick(1000.0, 3, "peak time"), copy}, {stored}, at).empty());
+        }
+
+        // DeviceLibrary has no room for another comment: no question there.
+        Track device = onStick(1000.0, 3, "closing");
+        device.catalogRows.pop_back();
+        assert(planMetadataRestore({device}, {stored}, 0).empty());
+        std::cout << "case unknown (offered as such where nothing tells which is newer) OK\n";
+    }
+
     return 0;
 }

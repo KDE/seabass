@@ -56,6 +56,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
@@ -337,6 +338,15 @@ std::int64_t epochFromIsoTimestamp(const std::string &text)
     const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
     const std::int64_t days = static_cast<std::int64_t>(era) * 146097 + static_cast<std::int64_t>(doe) - 719468;
     return days * 86400 + static_cast<std::int64_t>(hour) * 3600 + static_cast<std::int64_t>(minute) * 60 + second;
+}
+
+// A date kept here, for comparing: 0, not known, where a player without a
+// clock wrote the stick it is of (#658). It stays in the store as it is.
+std::int64_t knownChangeTime(std::int64_t at)
+{
+    using namespace std::chrono;
+    const std::int64_t now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+    return stick_backup::canBeTimeOfChange(at, now) ? at : 0;
 }
 
 // The inverse of epochFromIsoTimestamp, for writing a date that came
@@ -1231,7 +1241,7 @@ std::optional<MetadataStore::StoredRow> MetadataStore::findStoredRow(const Track
             // migrated from version 1, which did not tell the
             // two apart.
             const std::string authored = find.columnText(6);
-            row.stored.modifiedAt = epochFromIsoTimestamp(authored.empty() ? find.columnText(7) : authored);
+            row.stored.modifiedAt = knownChangeTime(epochFromIsoTimestamp(authored.empty() ? find.columnText(7) : authored));
             row.relativePath = find.columnText(8);
             row.stored.bpm = find.columnDouble(9);
             rows.push_back(std::move(row));
@@ -1325,12 +1335,12 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
     // the one plugged in. Carrying the source stick's catalog mtime
     // forward keeps the comparison stick-date against stick-date.
     //
-    // Falls back to the clock only for a stick whose catalogs could not
-    // be dated at all, which means a stick we read tracks out of but
-    // could not stat -- and then "when we saw it" is genuinely the only
-    // date there is.
-    const std::string authoredNow =
-        source.catalogModifiedAt > 0 ? isoTimestampFromEpoch(source.catalogModifiedAt) : now;
+    // A stick whose date is not known (a player without a clock wrote it)
+    // is dated 1970, which reads as not known here and as old in 1.0. Not
+    // the clock: what it has would beat what was really changed later on
+    // another stick, unasked (#658).
+    const std::int64_t stickAt = knownChangeTime(source.catalogModifiedAt);
+    const std::string authoredNow = isoTimestampFromEpoch(stickAt);
     const fs::path artwork = artworkDir();
 
     progress.start("Storing metadata", tracks.size());
@@ -1454,30 +1464,43 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // agree on the tempo, else the fallback, and a loop only ever
         // equals a loop: the same comparison Sync makes.
         const double cueToleranceMs = domain::cueToleranceMsFor(track.bpm, storedBpm);
-        const bool writeCues = domain::backupTakesCues(track, incomingCues, storedCues,
-                                                       source.catalogModifiedAt, dates.cues, cueToleranceMs);
-        const bool writeEngineCues = domain::backupTakesEngineCues(track, split.engine, storedEngineCues,
-                                                                   source.catalogModifiedAt, dates.engineCues, cueToleranceMs);
-        const bool writeRating =
-            domain::takeIncomingRating(track.rating, storedRating, source.catalogModifiedAt, dates.rating);
-        const bool writeComment =
-            domain::takeIncomingComment(track.comment, storedComment, source.catalogModifiedAt, dates.comment);
+        // Where the dates do not tell which is newer, only what the person
+        // was shown is replaced; without that the store keeps its own.
+        const bool shown = exists && i < source.replacesAsShown.size();
+        bool unsure = false;
+        const auto takes = [&](std::int64_t storedFieldAt, const auto &rule) {
+            const domain::Weighed weighed = domain::weigh(stickAt, storedFieldAt, rule);
+            unsure = unsure || (weighed.unsure && shown);
+            return weighed.takes && (!weighed.unsure || shown);
+        };
+        const bool writeCues = takes(dates.cues, [&](std::int64_t at, std::int64_t storedAt) {
+            return domain::backupTakesCues(track, incomingCues, storedCues, at, storedAt, cueToleranceMs);
+        });
+        const bool writeEngineCues = takes(dates.engineCues, [&](std::int64_t at, std::int64_t storedAt) {
+            return domain::backupTakesEngineCues(track, split.engine, storedEngineCues, at, storedAt, cueToleranceMs);
+        });
+        const bool writeRating = takes(dates.rating, [&](std::int64_t at, std::int64_t storedAt) {
+            return domain::takeIncomingRating(track.rating, storedRating, at, storedAt);
+        });
+        const bool writeComment = takes(dates.comment, [&](std::int64_t at, std::int64_t storedAt) {
+            return domain::takeIncomingComment(track.comment, storedComment, at, storedAt);
+        });
         const bool writePlayCount =
-            domain::takeIncomingPlayCount(track.playCount, storedPlayCount, source.catalogModifiedAt,
-                                           dates.playCount);
+            domain::takeIncomingPlayCount(track.playCount, storedPlayCount, stickAt, dates.playCount);
         // Compared as Sync compares it, case and outer blanks aside (#368);
         // the spelling stored stays where the two are one.
         const domain::GenreSame sameGenre = [](std::string_view a, std::string_view b) { return application::sameGenre(a, b); };
         const std::optional<std::string> incomingGenre = domain::genreForBackup(track);
         const std::optional<std::string> storedGenre = exists ? storedGenreFor(id) : std::nullopt;
         const bool writeGenre = incomingGenre
-            && domain::takeIncomingGenre(*incomingGenre, storedGenre.value_or(std::string()), source.catalogModifiedAt,
-                                         dates.genre, sameGenre);
+            && takes(dates.genre, [&](std::int64_t at, std::int64_t storedAt) {
+                   return domain::takeIncomingGenre(*incomingGenre, storedGenre.value_or(std::string()), at, storedAt, sameGenre);
+               });
 
         // The person agreed to what the row said would go (#460). Another
         // window or another stick's backup may have changed the store since,
         // so what goes is asked again, here where nothing can come between.
-        if (exists && i < source.replacesAsShown.size()) {
+        if (shown) {
             domain::Track stored;
             stored.sourceId = std::to_string(id);
             stored.bpm = storedBpm;
@@ -1494,7 +1517,8 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                                           .rating = writeRating,
                                           .comment = writeComment,
                                           .playCount = writePlayCount,
-                                          .genre = writeGenre},
+                                          .genre = writeGenre,
+                                          .unsure = unsure},
                                          {source.strongId, {{stored.sourceId, valueOriginsFor(id)}}, {}}, sameGenre);
             if (now.goesBeyond(source.replacesAsShown[i])) {
                 summary.leftAlone.push_back(i);
@@ -1606,7 +1630,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             id = sqlite3_last_insert_rowid(m_db);
             keepValueOrigins(id, authoredNow, domain::ValueOrigins::all(source.strongId));
             if (incomingGenre) {
-                keepGenre(id, *incomingGenre, epochFromIsoTimestamp(authoredNow), source.strongId);
+                keepGenre(id, *incomingGenre, stickAt, source.strongId);
             }
             summary.tracksAdded++;
         }
@@ -1711,7 +1735,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             //
             // Nor is the genre (#368): it keeps its own date, beside it.
             if (writeGenre) {
-                dates.genre = epochFromIsoTimestamp(authoredNow);
+                dates.genre = stickAt;
                 keepGenre(id, *incomingGenre, dates.genre, source.strongId);
             }
             if (writeRating || writeComment || writePlayCount || writeCues || writeEngineCues) {
@@ -1721,7 +1745,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 // else, and would then refuse a value the DJ set on another
                 // stick in between. The row's own date never goes back: an
                 // older stick can fill a gap in a newer row.
-                const std::int64_t takenAt = epochFromIsoTimestamp(authoredNow);
+                const std::int64_t takenAt = stickAt;
                 dates = {writeCues ? takenAt : dates.cues, writeEngineCues ? takenAt : dates.engineCues,
                          writeRating ? takenAt : dates.rating, writeComment ? takenAt : dates.comment,
                          writePlayCount ? takenAt : dates.playCount, dates.genre};
@@ -1901,7 +1925,7 @@ std::optional<domain::StoredDates> MetadataStore::fieldDatesFor(std::int64_t tra
     // The row's own date, as readAll() takes it, for whatever has none kept.
     const auto rowDate = [](Stmt &row, int column) {
         const std::string authored = row.columnText(column);
-        return epochFromIsoTimestamp(authored.empty() ? row.columnText(column + 1) : authored);
+        return knownChangeTime(epochFromIsoTimestamp(authored.empty() ? row.columnText(column + 1) : authored));
     };
     std::optional<domain::StoredDates> dates;
     Stmt kept(m_db, "SELECT k.cues_at, k.engine_cues_at, k.rating_at, k.comment_at, k.play_count_at, t.authored_at, t.updated_at "
@@ -1909,19 +1933,20 @@ std::optional<domain::StoredDates> MetadataStore::fieldDatesFor(std::int64_t tra
                     "WHERE k.track_id = ? AND k.authored_at = t.authored_at");
     kept.bindInt64(1, trackId);
     if (kept.step()) {
-        dates = domain::StoredDates{kept.columnInt64(0), kept.columnInt64(1), kept.columnInt64(2),
-                                    kept.columnInt64(3), kept.columnInt64(4), rowDate(kept, 5)};
+        const auto at = [&](int column) { return knownChangeTime(kept.columnInt64(column)); };
+        dates = domain::StoredDates{at(0), at(1), at(2), at(3), at(4), rowDate(kept, 5)};
     }
     Stmt genre(m_db, "SELECT g.genre_at, t.authored_at, t.updated_at FROM genres g JOIN tracks t ON t.id = g.track_id "
                      "WHERE g.track_id = ?");
     genre.bindInt64(1, trackId);
     if (genre.step()) {
         const std::int64_t row = rowDate(genre, 1);
-        if (!dates && genre.columnInt64(0) != row) {
+        const std::int64_t genreAt = knownChangeTime(genre.columnInt64(0));
+        if (!dates && genreAt != row) {
             dates = domain::StoredDates::all(row);
         }
         if (dates) {
-            dates->genre = genre.columnInt64(0);
+            dates->genre = genreAt;
         }
     }
     return dates;
@@ -3798,7 +3823,7 @@ std::vector<Track> MetadataStore::readAll()
             // 1, which did not tell the two apart.
             const std::string authored = stmt.columnText(11);
             track.metadataModifiedAt =
-                epochFromIsoTimestamp(authored.empty() ? stmt.columnText(12) : authored);
+                knownChangeTime(epochFromIsoTimestamp(authored.empty() ? stmt.columnText(12) : authored));
             // The cover this store copied when it read the track, as an
             // absolute path to a file on this computer. Unlike the
             // relative path above, this one IS safe to hand out: it

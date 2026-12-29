@@ -168,6 +168,8 @@ struct BackupTakes
     bool comment = false;
     bool playCount = false;
     bool genre = false;
+    // Something of it only because the person is asked (Weighed::unsure).
+    bool unsure = false;
 };
 // What `stored` loses to `stick`, all but playlists. `split` is
 // splitCues(stick, ...) of the two; `sameGenre` says which genres are one.
@@ -189,7 +191,8 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 //
 // `stickModifiedAt` is when this stick's catalogs were last written, in
 // seconds since the epoch (0 if unknown); the stored side brings its own
-// Track::datesOfFields(). An unknown time never beats a known one.
+// Track::datesOfFields(). Where the two do not tell which is newer, the
+// track is offered as a conflict (Weighed::unsure).
 //
 // `origins` says which stick each stored value came from. Without them every
 // value replaced counts as another stick's (ReplacedValues::conflict).

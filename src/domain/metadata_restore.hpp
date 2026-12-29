@@ -221,6 +221,9 @@ struct MetadataRestoreProposal
     // an offer. Kept apart so the row can say "replaces 4" rather than
     // presenting a replacement as a gap being filled.
     bool cuesConflict = false;
+    // Offered, though it is not known whether they are newer than the
+    // stick's (Weighed::unsure, #658). See orderUnknown().
+    bool cuesUnsure = false;
     // Within which a cue of one side is a cue of the other.
     double cuesToleranceMs = 0.0;
     // The headline case: the stick has no cues at all for this track and
@@ -235,10 +238,12 @@ struct MetadataRestoreProposal
     std::optional<int> rating;
     bool ratingOffered = false;
     bool ratingConflict = false;
+    bool ratingUnsure = false;
 
     std::string comment;
     bool commentOffered = false;
     bool commentConflict = false;
+    bool commentUnsure = false;
 
     // The genre to write, "" for none (#368), into Engine alone: a
     // rekordbox or OneLibrary restore ignores it. Set by Sync after
@@ -305,6 +310,9 @@ struct MetadataRestoreProposal
     // The rating and the comment are each library's own, but for
     // DeviceLibrary's comment, which stays.
     ReplacedValues replaced(bool withAnalysis) const;
+    // Whether it is not known if something of this is newer than what the
+    // stick has: the row says so, and only a tick by hand restores it (#658).
+    bool orderUnknown() const;
     // How many cues that stay in `row` get another name, or lose theirs.
     int namesReplacedOn(const CatalogRowRef &row) const;
 
@@ -414,7 +422,10 @@ struct MetadataRestoreProposal
 // (domain/metadata_merge.hpp), the same one the backup direction uses,
 // with the two sides swapped. `stickModifiedAt` is when this stick's
 // catalogs were last written, in seconds since the epoch (0 if unknown);
-// the stored side brings its own Track::datesOfFields().
+// the stored side brings its own Track::datesOfFields(). Where the two do
+// not tell which is newer, a value is offered as unsure, but not to one of two
+// copies of a song whose other copy has the very value backed up: they differ
+// on the stick, and the row would come back at every look.
 //
 // `sameGenre` is application::sameGenre, by which two genres are one (#368);
 // unset, every other spelling is another genre.

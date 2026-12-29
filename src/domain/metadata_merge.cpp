@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "domain/clock_shift.hpp"
 #include "domain/metadata_merge.hpp"
 
 #include <algorithm>
@@ -18,14 +19,18 @@ namespace seabass::domain
 namespace
 {
 
-// Step 3, shared by both entry points. An unknown time (0) loses to a
-// known one, and a tie keeps what is already there.
+// Step 3, shared by both entry points.
 bool incomingIsLater(std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt)
 {
-    return incomingModifiedAt > existingModifiedAt;
+    return orderKnown(incomingModifiedAt, existingModifiedAt) && incomingModifiedAt > existingModifiedAt;
 }
 
 }  // namespace
+
+bool orderKnown(std::int64_t a, std::int64_t b)
+{
+    return a > 0 && b > 0 && !canBeClockShift(a - b);
+}
 
 bool takeIncomingField(bool incomingHasContent, bool existingHasContent, bool valuesDiffer,
                         std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt)
@@ -272,6 +277,9 @@ bool takeIncomingComment(const std::string &incoming, const std::string &existin
 bool takeIncomingPlayCount(const std::optional<int> &incoming, const std::optional<int> &existing,
                             std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt)
 {
+    if (incoming && existing && !orderKnown(incomingModifiedAt, existingModifiedAt)) {
+        return *incoming > *existing;
+    }
     return takeIncomingField(incoming.has_value(), existing.has_value(),
                               incoming.has_value() && existing.has_value() && *incoming != *existing,
                               incomingModifiedAt, existingModifiedAt);
@@ -309,7 +317,9 @@ std::string mergeRuleExplanation()
            "is a body of work, and trading four cues for one is a loss however recent the one is.\n"
            "- **Otherwise the more recent edit wins**, comparing when the stick's catalogs were last "
            "written against when this entry was last stored.\n\n"
-           "A tie leaves what is already there alone.";
+           "Some players have no clock, or save a cue without a new date on the library. Where the dates "
+           "do not tell which copy is newer, the track says so and Select All leaves it: you decide by "
+           "ticking it.";
 }
 
 }  // namespace seabass::domain

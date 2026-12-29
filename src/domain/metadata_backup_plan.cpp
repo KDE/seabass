@@ -149,6 +149,9 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
     if (takes.playCount && stick.playCount && stored.playCount && *stored.playCount > *stick.playCount) {
         gone.playCount = stored.playCount;
     }
+    gone.orderUnknown = takes.unsure
+        && (gone.cues + gone.engineCues + gone.cueNames > 0 || gone.rating || !gone.comment.empty() || !gone.genre.empty());
+    gone.conflict = gone.conflict || gone.orderUnknown;
     return gone;
 }
 
@@ -262,9 +265,18 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesFillAGap = storedCues.empty() && !stickCues.empty();
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
-        proposal.cuesOffered =
-            backupTakesCues(stick, stickCues, storedCues, stickModifiedAt, storedAt.cues, toleranceMs);
-        proposal.engineCuesOffered = backupTakesEngineCues(stick, split.engine, stored->engineCues, stickModifiedAt, storedAt.engineCues, toleranceMs);
+        bool unsure = false;
+        const auto offers = [&](std::int64_t storedFieldAt, const auto &rule) {
+            const Weighed weighed = weigh(stickModifiedAt, storedFieldAt, rule);
+            unsure = unsure || weighed.unsure;
+            return weighed.takes;
+        };
+        proposal.cuesOffered = offers(storedAt.cues, [&](std::int64_t now, std::int64_t then) {
+            return backupTakesCues(stick, stickCues, storedCues, now, then, toleranceMs);
+        });
+        proposal.engineCuesOffered = offers(storedAt.engineCues, [&](std::int64_t now, std::int64_t then) {
+            return backupTakesEngineCues(stick, split.engine, stored->engineCues, now, then, toleranceMs);
+        });
         if (stick.cuesDamaged && !proposal.cuesOffered) {
             (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
         }
@@ -278,12 +290,16 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
 
         // ---- rating ----
         proposal.ratingConflict = stick.rating && stored->rating && *stick.rating != *stored->rating;
-        proposal.ratingOffered = takeIncomingRating(stick.rating, stored->rating, stickModifiedAt, storedAt.rating);
+        proposal.ratingOffered = offers(storedAt.rating, [&](std::int64_t now, std::int64_t then) {
+            return takeIncomingRating(stick.rating, stored->rating, now, then);
+        });
 
         // ---- comment ----
         proposal.commentConflict =
             !stick.comment.empty() && !stored->comment.empty() && stick.comment != stored->comment;
-        proposal.commentOffered = takeIncomingComment(stick.comment, stored->comment, stickModifiedAt, storedAt.comment);
+        proposal.commentOffered = offers(storedAt.comment, [&](std::int64_t now, std::int64_t then) {
+            return takeIncomingComment(stick.comment, stored->comment, now, then);
+        });
 
         // ---- genre ----
         // None backed up and one backed up as none are both a blank to fill.
@@ -291,7 +307,9 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             const std::string storedGenre = stored->genreUnread ? std::string() : stored->genre;
             proposal.genreConflict = !genre->empty() && !storedGenre.empty()
                 && !(sameGenre ? sameGenre(*genre, storedGenre) : *genre == storedGenre);
-            proposal.genreOffered = takeIncomingGenre(*genre, storedGenre, stickModifiedAt, storedAt.genre, sameGenre);
+            proposal.genreOffered = offers(storedAt.genre, [&](std::int64_t now, std::int64_t then) {
+                return takeIncomingGenre(*genre, storedGenre, now, then, sameGenre);
+            });
         }
 
         // ---- play count ----
@@ -305,7 +323,8 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                               .rating = proposal.ratingOffered,
                                               .comment = proposal.commentOffered,
                                               .playCount = proposal.playCountOffered,
-                                              .genre = proposal.genreOffered},
+                                              .genre = proposal.genreOffered,
+                                              .unsure = unsure},
                                              origins, sameGenre);
 
         // ---- playlist membership ----
