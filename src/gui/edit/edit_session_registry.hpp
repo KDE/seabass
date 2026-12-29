@@ -568,6 +568,7 @@ public:
     {
         QString id;
         bool strong = false;
+        QString serial = {};  // tests: the USB serial beside `id`
     };
     ProbedIdentity probeStickIdentity(const QString &stickRoot);
     // The strong id of the stick at `stickRoot` now, or empty when there is
@@ -700,6 +701,11 @@ private:
     EditSessionRegistry();
     LibraryEditSession *findSession(const QString &libraryId) const;
     LibraryEditSession *ensureSession(const QString &libraryId, const QString &stickLabel);
+    // Drops a session nothing needs any more; its undo is kept.
+    void dropIfIdle(LibraryEditSession *session);
+    // The same for one no page has open, when an exact copy of its stick is
+    // there now: the copy gets a session of its own (#626).
+    void dropIfOfACopy(const QString &libraryId);
     // The sentence for a HeldInProcess refusal: another task is writing to
     // the library right now, or a recording from it is being saved as
     // FLAC, the one task that takes it Shared. Names the stick as

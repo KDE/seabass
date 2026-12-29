@@ -628,7 +628,9 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
                 && have.capacityBytes == stick.capacityBytes
                 && have.hasNoFilesystem == stick.hasNoFilesystem && have.rootEntries == stick.rootEntries
                 && have.rootUnlisted == stick.rootUnlisted
-                && have.identity.libraryId() == stick.identity.libraryId();
+                && have.identity.libraryId() == stick.identity.libraryId()
+                // Exact copies have the same library id (#626).
+                && have.identity.hardwareSerial == stick.identity.hardwareSerial;
             if (have.mountPoint != stick.mountPoint || have.mounted != stick.mounted) {
                 // Another filesystem now, or none: the old numbers are
                 // not its numbers. Unknown until its own reading lands;

@@ -3612,6 +3612,61 @@ int main(int argc, char **argv)
         std::cout << "case 39 (#626: another stick where an open page's was) OK" << std::endl;
     }
 
+    // Case 40 (#626): an exact copy has the volume number of the stick it was
+    // copied from, and so its library id. The USB serial tells the two apart,
+    // for the open page and for the changes staged. Where one tells none, or
+    // a stick has no number at all, nothing is refused.
+    {
+        const auto probed = std::make_shared<EditSessionRegistry::ProbedIdentity>();
+        EditSessionRegistry::setStickIdentityProbeForTesting([probed](const QString &) { return *probed; });
+        const auto stick = [](const char *serial) {
+            return EditSessionRegistry::ProbedIdentity{QStringLiteral("5E96-EE7A"), true, QString::fromUtf8(serial)};
+        };
+        const fs::path mount = scratch / "copies-626";
+        fs::remove_all(mount);
+        fs::create_directories(mount / "PIONEER");
+        const QString pioneer = seabass::gui::pathToQString(mount / "PIONEER");
+        EditSessionRegistry registry(lockStoreIn(locks));
+        QObject browse;
+        const QVariantList pages{QVariantMap{{QStringLiteral("page"), QVariant::fromValue(&browse)},
+                                             {QStringLiteral("path"), pioneer},
+                                             {QStringLiteral("label"), QStringLiteral("MAIN")}}};
+        *probed = stick("ONE");
+        registry.setOpenPages(pages);
+        const QString id = registry.libraryIdForPath(pioneer);
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("MAIN"), pioneer);
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:one"))));
+        assert(session->notTheStickReason().isEmpty() && !registry.anotherStickAt(pioneer));
+
+        *probed = stick("TWO");
+        assert(registry.anotherStickAt(pioneer) && "the page sees the copy");
+        assert(registry.sessionFor(id) == nullptr);
+        assert(session->notTheStickReason().contains(QStringLiteral("another stick is there now"))
+               && "what was staged for the one is not saved onto its copy");
+        *probed = stick("");
+        assert(!registry.anotherStickAt(pioneer) && session->notTheStickReason().isEmpty() && "no serial says nothing");
+        *probed = {};
+        assert(!registry.anotherStickAt(pioneer) && session->notTheStickReason().isEmpty() && "no number says nothing");
+        *probed = stick("ONE");
+        assert(!registry.anotherStickAt(pioneer) && session->notTheStickReason().isEmpty() && "the same one back");
+
+        // The copy opened from the start page is edited as itself, not in
+        // what is left of the first one's session.
+        session->discard();
+        registry.setOpenPages({});
+        session->release();
+        assert(session->refs() == 0 && registry.hasSession(id));
+        *probed = stick("TWO");
+        LibraryEditSession *second = registry.openSession(id, QStringLiteral("COPY"), pioneer);
+        assert(second && second->notTheStickReason().isEmpty());
+        assert(second->stage(std::make_unique<NoopChange>(QStringLiteral("test:two"))));
+        second->discard();
+        registry.closeSession(id);
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        fs::remove_all(mount);
+        std::cout << "case 40 (#626: two copies with one volume number) OK" << std::endl;
+    }
+
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
 }

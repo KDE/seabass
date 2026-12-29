@@ -439,6 +439,9 @@ public:
     // the stick at its root is not the one the session was opened on.
     // save() refuses with it; so does a direct write on this library.
     QString notTheStickReason();
+    // Whether the stick at the root now is another one than the changes are
+    // for, by two numbers that differ.
+    bool anotherStickThere();
     // Clears an untrusted return once the stick at the root verifies.
     void reverifyReturn();
     // Drops the cookie if nothing needs it any more (clean, no page open,
@@ -665,6 +668,10 @@ private:
     bool m_stickBackElsewhere = false;
     // strongStickIdentityAt(root) when first known; empty when it had none.
     QString m_stickIdentity;
+    // Its USB serial, noted with it; empty when it told none.
+    std::string m_stickSerial;
+    // Notes both, once a strong id can be had.
+    void noteStick();
     // A return that could not be trusted (elsewhere, or weak) was checked
     // since: the stick at the root is this one by its strong id.
     bool m_returnVerified = false;

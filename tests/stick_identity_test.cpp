@@ -129,6 +129,9 @@ int main()
         assert(make("", "U1").isAnotherThan(make("", "U2")));
         assert(make("S1", "U1").isAnotherThan(make("S2", "U2")));
         assert(make("S1", "").isAnotherThan(make("S2", "")));
+        // An exact copy: one volume number, two USB serials.
+        assert(make("S1", "U1").isAnotherThan(make("S2", "U1")));
+        assert(!make("S1", "U1").isAnotherThan(make("", "U1")) && !make("", "U1").isAnotherThan(make("S1", "U1")));
         assert(!make("S1", "U1").isAnotherThan(make("S1", "U1", "RENAMED", 2)));
         assert(!make("", "U1").isAnotherThan(make("", "")));
         assert(!make("", "", "MAIN", 1).isAnotherThan(make("", "", "SPARE", 2)));

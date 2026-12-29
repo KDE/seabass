@@ -391,9 +391,7 @@ void LibraryEditSession::setLibraryPaths(const QString &rekordboxPath, const QSt
     // every save checks the stick there is still this one. And a root set
     // again (the stick opened again where it now is) clears a return that
     // could not be trusted, once the stick there verifies.
-    if (m_stickIdentity.isEmpty()) {
-        m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
-    }
+    noteStick();
     reverifyReturn();
     adoptInterruptedSave();
 
@@ -899,9 +897,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     }
     // Not known when the root was (the stick list had not listed it yet):
     // the stick a page just read and staged from is this one.
-    if (m_stickIdentity.isEmpty()) {
-        m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
-    }
+    noteStick();
     const QString id = change->id();
     m_stagedAgainIds.erase(id);
     bool wasDirty = dirty();
@@ -992,9 +988,7 @@ bool LibraryEditSession::prepareToStage(const QString &owner, bool announceRefus
         return false;
     }
     // As in stage(): the stick the page just read is this one.
-    if (m_stickIdentity.isEmpty()) {
-        m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
-    }
+    noteStick();
     return true;
 }
 
@@ -3818,6 +3812,32 @@ QString LibraryEditSession::stickRoot() const
                              : qtPathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(catalog.toStdString()));
 }
 
+void LibraryEditSession::noteStick()
+{
+    if (m_stickIdentity.isEmpty()) {
+        m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
+        m_stickSerial = m_registry->stickIdentityAt(stickRoot()).hardwareSerial;
+    }
+}
+
+bool LibraryEditSession::anotherStickThere()
+{
+    // Fails open: only two strong ids that differ, or two USB serials (exact
+    // copies have the same volume number, #626), say it is another stick.
+    // A weak or unknown id on either side says nothing, and the fallback's
+    // ids and the stick list's do not agree for one and the same stick.
+    const QString root = stickRoot();
+    if (m_stickIdentity.isEmpty() || root.isEmpty()) {
+        return false;
+    }
+    const QString there = m_registry->strongStickIdentityAt(root);
+    if (there.isEmpty()) {
+        return false;
+    }
+    const std::string serial = m_registry->stickIdentityAt(root).hardwareSerial;
+    return there != m_stickIdentity || (!m_stickSerial.empty() && !serial.empty() && serial != m_stickSerial);
+}
+
 QString LibraryEditSession::notTheStickReason()
 {
     const QString stick = m_stickLabel.isEmpty() ? QStringLiteral("The stick") : "USB Stick " + m_stickLabel;
@@ -3831,17 +3851,10 @@ QString LibraryEditSession::notTheStickReason()
                        "stick. Nothing was written. Discard these changes, leave this page, and open the "
                        "stick again from the stick list.";
     }
-    // Fails open: only two strong ids that differ say it is another stick.
-    // A weak or unknown id on either side says nothing, and the fallback's
-    // ids and the stick list's do not agree for one and the same stick.
+    if (!anotherStickThere()) {
+        return {};
+    }
     const QString root = stickRoot();
-    if (m_stickIdentity.isEmpty() || root.isEmpty()) {
-        return {};
-    }
-    const QString there = m_registry->strongStickIdentityAt(root);
-    if (there.isEmpty() || there == m_stickIdentity) {
-        return {};
-    }
     return QStringLiteral("The stick at %1 is not %2 any more: another stick is there now. Nothing was written. "
                           "Discard these changes and open the stick that is there from the stick list.")
         .arg(QDir::toNativeSeparators(root), m_stickLabel.isEmpty() ? QStringLiteral("the one these changes were made on") : "USB Stick " + m_stickLabel);
@@ -3853,7 +3866,7 @@ void LibraryEditSession::reverifyReturn()
         return;
     }
     const QString there = m_registry->strongStickIdentityAt(stickRoot());
-    if (!m_stickIdentity.isEmpty() && there == m_stickIdentity) {
+    if (!m_stickIdentity.isEmpty() && there == m_stickIdentity && !anotherStickThere()) {
         m_returnVerified = true;
     }
 }

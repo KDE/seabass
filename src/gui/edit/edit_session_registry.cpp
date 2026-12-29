@@ -1203,6 +1203,7 @@ LibraryEditSession *EditSessionRegistry::openSession(const QString &libraryId, c
     if (libraryId.isEmpty()) {
         return nullptr;
     }
+    dropIfOfACopy(libraryId);
     LibraryEditSession *session = ensureSession(libraryId, stickLabel);
     session->setLibraryPaths(rekordboxPath, enginePath);
     session->addRef();
@@ -1216,6 +1217,12 @@ void EditSessionRegistry::closeSession(const QString &libraryId)
         return;
     }
     session->release();
+    dropIfIdle(session);
+}
+
+void EditSessionRegistry::dropIfIdle(LibraryEditSession *session)
+{
+    const QString libraryId = session->libraryId();
     // An idle, unreferenced, unlocked session is just memory: drop it so
     // a later open starts fresh. One that is dirty, writing or still
     // holding the lock stays (the stick-removed flow relies on that).
@@ -1246,7 +1253,16 @@ LibraryEditSession *EditSessionRegistry::sessionFor(const QString &libraryId, co
             return nullptr;
         }
     }
+    dropIfOfACopy(libraryId);
     return ensureSession(libraryId, stickLabel);
+}
+
+void EditSessionRegistry::dropIfOfACopy(const QString &libraryId)
+{
+    LibraryEditSession *session = findSession(libraryId);
+    if (session && session->refs() == 0 && session->anotherStickThere()) {
+        dropIfIdle(session);
+    }
 }
 
 bool EditSessionRegistry::hasSession(const QString &libraryId) const
@@ -1378,6 +1394,7 @@ application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &s
         application::StickIdentity identity;
         if (const ProbedIdentity probed = probe(stickRoot); probed.strong) {
             identity.filesystemUuid = probed.id.toStdString();
+            identity.hardwareSerial = probed.serial.toStdString();
         }
         return identity;
     }
