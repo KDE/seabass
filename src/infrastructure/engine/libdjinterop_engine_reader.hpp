@@ -207,8 +207,8 @@ private:
 // Every track's playlist memberships in the Engine Library by track id,
 // exactly as the reader fills Track::playlists: a refresh of the
 // playlists alone after a save that only edited playlists. Throws when
-// the library cannot be read, and also when the playlist ids cannot be
-// read or a database is being written, where the full read carries on
+// the library cannot be read or is being written, and also when only the
+// playlists cannot be read, where the full read carries on without any and
 // with a warning: a refresh that throws gives way to that full read
 // (LibraryCatalogCache::refreshPlaylists()), so the warning is still
 // shown, once, by the read that has a page to show it on.

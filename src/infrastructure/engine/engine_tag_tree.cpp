@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -467,7 +468,11 @@ std::set<std::int64_t> EngineTagLists::ids() const
     return out;
 }
 
-EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot, std::string *error)
+namespace
+{
+
+// `library` is asked only where the stick has marks.
+EngineTagLists tagListsBy(const std::string &engineLibraryPath, const std::function<Library()> &library, std::string *error)
 {
     EngineTagLists out;
     try {
@@ -479,9 +484,9 @@ EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::s
         if (marks.lists.empty()) {
             return out;
         }
-        const Library library = readLibrary(databaseRoot);
-        out.lists = domain::tagListsThatCount(marks, library.uuid, library.rows);
-        out.hidden = domain::tagListsToHide(out.lists, library.rows);
+        const Library read = library();
+        out.lists = domain::tagListsThatCount(marks, read.uuid, read.rows);
+        out.hidden = domain::tagListsToHide(out.lists, read.rows);
     } catch (const std::exception &e) {
         if (error) {
             *error = e.what();
@@ -489,6 +494,19 @@ EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::s
         return {};
     }
     return out;
+}
+
+}  // namespace
+
+EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot, std::string *error)
+{
+    return tagListsBy(engineLibraryPath, [&] { return readLibrary(databaseRoot); }, error);
+}
+
+EngineTagLists engineTagListsAmong(const std::string &engineLibraryPath, const std::string &libraryUuid,
+                                   const std::vector<EngineListRow> &rows, std::string *error)
+{
+    return tagListsBy(engineLibraryPath, [&] { return Library{libraryUuid, rows}; }, error);
 }
 
 std::vector<std::int64_t> withoutTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot,

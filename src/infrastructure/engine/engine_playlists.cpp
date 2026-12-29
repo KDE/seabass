@@ -4,6 +4,7 @@
 
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_open_for_reading.hpp"
+#include "infrastructure/engine/engine_playlist_tree.hpp"
 #include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
@@ -542,26 +543,30 @@ int setEngineTrackPath(const std::string &databaseRoot, const std::string &realL
 namespace
 {
 
-void countSpelled(const djinterop::playlist &pl, const std::string &prefix, const std::string &wanted, int &count)
+// Opened here for what libdjinterop refuses (a library of a kind Seabass
+// does not know), read by the rows themselves in one transaction: its own
+// playlists crash on a row that goes while they are asked (#643).
+EnginePlaylistTree playlistTreeOf(const StickDatabaseRead &read, PlaylistMembers members, ReadFor purpose,
+                                  const std::function<void(sqlite3 *, const EnginePlaylistTree &)> &alongside = {})
 {
-    const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
-    if (spelled == wanted) {
-        ++count;
+    (void)openEngineForReading(read, purpose);
+    EnginePlaylistTree tree = readEnginePlaylistTree(read, members, alongside);
+    // As libdjinterop does when asked for what is in a 1.x playlist: the
+    // callers plan and check writes, and Seabass writes 2.x and 3.x only.
+    if (tree.flat && !tree.top.empty()) {
+        throw std::runtime_error("engine: this is an Engine 1.x library, and Seabass works with the playlists of Engine "
+                                 "2.x and 3.x libraries only. Export the stick again with Engine DJ 2 or newer");
     }
-    for (const auto &child : pl.children()) {
-        countSpelled(child, spelled, wanted, count);
-    }
+    return tree;
 }
 
-void tracksSpelled(const djinterop::playlist &pl, const std::string &prefix, const std::string &wanted, int &count)
+std::string spelledOf(const std::vector<std::string> &titles)
 {
-    const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
-    if (spelled == wanted) {
-        count += static_cast<int>(pl.tracks().size());
+    std::string spelled;
+    for (const std::string &title : titles) {
+        spelled = spelled.empty() ? title : spelled + "/" + title;
     }
-    for (const auto &child : pl.children()) {
-        tracksSpelled(child, spelled, wanted, count);
-    }
+    return spelled;
 }
 
 }  // namespace
@@ -570,11 +575,13 @@ int enginePlaylistTracksAtPath(const std::string &engineLibraryPath, const std::
 {
     // Opened as enginePlaylistCountAtPath() opens it (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, purpose);
-    auto db = openEngineForReading(read, purpose);
     int count = 0;
-    for (const auto &root : db.root_playlists()) {
-        tracksSpelled(root, "", playlistPath, count);
-    }
+    playlistTreeOf(read, PlaylistMembers::Read, purpose)
+        .walk([&](const EnginePlaylistNode &playlist, const std::vector<std::string> &titles) {
+            if (spelledOf(titles) == playlistPath) {
+                count += static_cast<int>(playlist.trackIds.size());
+            }
+        });
     return count;
 }
 
@@ -583,19 +590,18 @@ int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::s
     // Live for a save, else from the shared read copy when a read would
     // write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, purpose);
-    auto db = openEngineForReading(read, purpose);
     int count = 0;
-    for (const auto &root : db.root_playlists()) {
-        countSpelled(root, "", playlistPath, count);
-    }
+    playlistTreeOf(read, PlaylistMembers::LeaveOut, purpose)
+        .walk([&](const EnginePlaylistNode &, const std::vector<std::string> &titles) {
+            if (spelledOf(titles) == playlistPath) {
+                ++count;
+            }
+        });
     return count;
 }
 
-
 namespace
 {
-
-using PlaylistIdByParentAndTitle = std::map<std::pair<std::int64_t, std::string>, std::int64_t>;
 
 // One read-only open of the library's m.db, on the read copy's path when
 // there is one, so a listing opens the database once however many things
@@ -618,50 +624,6 @@ sqlite3 *openEngineDbReadOnly(const StickDatabaseRead &read, bool &flat)
     sqlite3_busy_timeout(db, 5000);
     return db;
 }
-
-// Playlist.id by (parentListId, title) from the one open `db`; m.db allows
-// one title once under one parent. libdjinterop's playlist has no id to
-// ask for. Empty when the table cannot be read: every id is then 0,
-// "not known".
-PlaylistIdByParentAndTitle readPlaylistIdsOf(sqlite3 *db, bool flat)
-{
-    PlaylistIdByParentAndTitle ids;
-    if (db == nullptr) {
-        return ids;
-    }
-    sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, flat ? "SELECT id, 0, title FROM Playlist;" : "SELECT id, parentListId, title FROM Playlist;",
-                           -1, &stmt, nullptr)
-        == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-            ids.emplace(std::pair{sqlite3_column_int64(stmt, 1), std::string(title ? title : "")},
-                        sqlite3_column_int64(stmt, 0));
-        }
-        sqlite3_finalize(stmt);
-    }
-    return ids;
-}
-
-void collectPlaylists(const djinterop::playlist &pl, const std::string &prefix, std::vector<std::string> titles,
-                      std::int64_t parentId, const PlaylistIdByParentAndTitle &ids,
-                      std::vector<domain::EnginePlaylistInfo> &out)
-{
-    const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
-    const auto children = pl.children();
-    titles.push_back(pl.name());
-    const auto found = ids.find({parentId, pl.name()});
-    const std::int64_t id = found != ids.end() ? found->second : 0;
-    out.push_back(domain::EnginePlaylistInfo{spelled, !children.empty(), 1, titles, id});
-    for (const auto &child : children) {
-        collectPlaylists(child, spelled, titles, id, ids, out);
-    }
-}
-
-}  // namespace
-
-namespace
-{
 
 // The library's Information.uuid from the one open `db`; empty when there
 // is none or it cannot be read.
@@ -838,23 +800,21 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
 {
     // From a copy when a read would write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
-    auto db = openEngineForReading(read);
-    // One read-only open of m.db for everything asked of it below.
-    bool flat = false;
-    sqlite3 *raw = openEngineDbReadOnly(read, flat);
-    const std::string uuid = libraryUuidOf(raw);
-    const PlaylistIdByParentAndTitle ids = readPlaylistIdsOf(raw, flat);
-    std::vector<domain::EnginePlaylistInfo> out;
-    for (const auto &root : db.root_playlists()) {
-        collectPlaylists(root, "", {}, 0, ids, out);
-    }
     // A folder Seabass made reads as a folder through its mark, until a
     // child or a track arrives (#360). The read never writes: a row that
     // holds tracks is simply not among the marked.
     const std::string stickRoot = paths::stickRootForCatalogPath(engineLibraryPath);
-    const std::set<std::int64_t> marked = markedFolderIds(raw, flat, stickRoot, uuid);
-    sqlite3_close(raw);
-    const std::set<std::int64_t> tagLists = engineTagLists(engineLibraryPath, read.rootUtf8()).hidden;
+    std::set<std::int64_t> marked;
+    const EnginePlaylistTree tree = playlistTreeOf(
+        read, PlaylistMembers::LeaveOut, ReadFor::Reading, [&](sqlite3 *db, const EnginePlaylistTree &rows) {
+            marked = markedFolderIds(db, rows.flat, stickRoot, rows.libraryUuid);
+        });
+    std::vector<domain::EnginePlaylistInfo> out;
+    tree.walk([&](const EnginePlaylistNode &playlist, const std::vector<std::string> &titles) {
+        out.push_back(domain::EnginePlaylistInfo{spelledOf(titles), !playlist.children.empty(), 1, titles, playlist.id});
+    });
+    const std::set<std::int64_t> tagLists =
+        engineTagListsAmong(engineLibraryPath, tree.libraryUuid, tree.listRows()).hidden;
     for (auto &info : out) {
         info.myTags = tagLists.contains(info.id);
         info.hasChildren = info.folder;

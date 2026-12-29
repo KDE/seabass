@@ -10,6 +10,7 @@
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/engine_pending_journals.hpp"
+#include "infrastructure/engine/engine_playlist_tree.hpp"
 #include "infrastructure/engine/engine_sqlite.hpp"
 #include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/hashing/sha1.hpp"
@@ -27,7 +28,6 @@
 #include <cstdio>
 #include <fstream>
 #include <filesystem>
-#include <map>
 #include <utility>
 #include <mutex>
 #include <optional>
@@ -107,90 +107,33 @@ T safeGet(application::ProgressReporter &progress, int64_t trackId, const char *
     }
 }
 
-// Engine's own Playlist.id by (parentListId, title). libdjinterop's
-// playlist class has no id to ask for, so the ids come from m.db read
-// directly, as the artwork and streaming columns are. m.db allows one
-// title once under one parent, so the pair names a row. Empty when the
-// table cannot be read (an id of 0 then stands for "not known").
-using PlaylistIdByParentAndTitle = std::map<std::pair<int64_t, std::string>, int64_t>;
-
-PlaylistIdByParentAndTitle readPlaylistIds(const std::string &databaseRoot)
+// Every track's playlists: the full path (e.g. "Techno/Peak Time"), its
+// titles, the playlist's own id and the place in it. All of one moment
+// (readEnginePlaylistTree()), or it throws: a part of the playlists would
+// be taken for all of them.
+std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> membershipsIn(const StickDatabaseRead &read,
+                                                                                 const std::string &engineLibraryPath)
 {
-    PlaylistIdByParentAndTitle result;
-    std::filesystem::path dbFile = pathFromUtf8(databaseRoot) / "Database2" / "m.db";
-    std::error_code existsError;
-    bool flat = false;
-    if (!std::filesystem::exists(dbFile, existsError)) {
-        // An Engine 1.x library: m.db at the top, and a Playlist table of
-        // (id, title) only, every playlist at the top level.
-        dbFile = pathFromUtf8(databaseRoot) / "m.db";
-        flat = true;
-    }
-    sqlite3 *db = nullptr;
-    const std::string dbPath = pathToUtf8(dbFile);
-    if (sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
-        const std::string message = db ? sqlite3_errmsg(db) : "out of memory";
-        if (db) {
-            sqlite3_close(db);
-        }
-        throw std::runtime_error("cannot read playlist ids from " + dbPath + ": " + message);
-    }
-    sqlite3_busy_timeout(db, 5000);
-    sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, flat ? "SELECT id, 0, title FROM Playlist" : "SELECT id, parentListId, title FROM Playlist", -1, &stmt, nullptr) != SQLITE_OK) {
-        const std::string message = sqlite3_errmsg(db);
-        sqlite3_close(db);
-        throw std::runtime_error("cannot read playlist ids from " + dbPath + ": " + message);
-    }
-    int step;
-    while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
-        const unsigned char *title = sqlite3_column_text(stmt, 2);
-        result.emplace(std::make_pair(sqlite3_column_int64(stmt, 1), title ? reinterpret_cast<const char *>(title) : ""),
-                       sqlite3_column_int64(stmt, 0));
-    }
-    if (step != SQLITE_DONE) {
-        const std::string message = sqlite3_errmsg(db);
-        sqlite3_finalize(stmt);
-        sqlite3_close(db);
-        throw std::runtime_error("cannot read playlist ids from " + dbPath + ": " + message);
-    }
-    sqlite3_finalize(stmt);
-    sqlite3_close(db);
-    return result;
-}
-
-// Recursively walks a playlist tree, recording each track's full playlist
-// path(s) (e.g. "Techno/Peak Time"), its titles and the playlist's own id.
-// `titlesAbove` are the folders' titles, top level first. Best-effort:
-// any failure here just leaves playlists empty rather than failing the
-// whole scan, since membership is supplementary information, not core
-// track data.
-void collectPlaylistMemberships(const djinterop::playlist &pl,
-                                const std::vector<std::string> &titlesAbove,
-                                int64_t parentId,
-                                const PlaylistIdByParentAndTitle &ids,
-                                const std::set<std::int64_t> &tagLists,
-                                std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> &membership)
-{
-    const std::string name = pl.name();
-    std::vector<std::string> titles = titlesAbove;
-    titles.push_back(name);
-    std::string path;
-    for (const auto &title : titles) {
-        path += (path.empty() ? "" : "/") + title;
-    }
-    const auto found = ids.find({parentId, name});
-    const int64_t id = found != ids.end() ? found->second : 0;
+    const EnginePlaylistTree tree = readEnginePlaylistTree(read, PlaylistMembers::Read);
     // Which My Tags a track has is not which playlists it is in (#369).
-    if (!tagLists.contains(id)) {
-        int position = 0;
-        for (const auto &tr : pl.tracks()) {
-            membership[tr.id()].push_back(domain::PlaylistMembership{path, position++, static_cast<std::uint32_t>(id), titles});
+    const std::set<std::int64_t> tagLists =
+        tree.flat ? std::set<std::int64_t>() : engineTagListsAmong(engineLibraryPath, tree.libraryUuid, tree.listRows()).ids();
+    std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> membership;
+    tree.walk([&](const EnginePlaylistNode &playlist, const std::vector<std::string> &titles) {
+        if (tagLists.contains(playlist.id)) {
+            return;
         }
-    }
-    for (const auto &child : pl.children()) {
-        collectPlaylistMemberships(child, titles, id, ids, tagLists, membership);
-    }
+        std::string path;
+        for (const auto &title : titles) {
+            path += (path.empty() ? "" : "/") + title;
+        }
+        int position = 0;
+        for (const std::int64_t trackId : playlist.trackIds) {
+            membership[trackId].push_back(
+                domain::PlaylistMembership{path, position++, static_cast<std::uint32_t>(playlist.id), titles});
+        }
+    });
+    return membership;
 }
 
 // Track id -> best-effort resolved artwork file path, read directly via
@@ -1390,19 +1333,9 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
 
     std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId;
     try {
-        // Without the ids the memberships still read, by name as before.
-        PlaylistIdByParentAndTitle playlistIds;
-        try {
-            playlistIds = readPlaylistIds(databaseRoot);
-        } catch (const std::exception &e) {
-            failOnLock(e);
-            m_progress->warn(std::string("Playlist ids in ") + m_engineLibraryPath + " could not be read (" + e.what()
-                             + "). Playlists are still read by name.");
-        }
-        const std::set<std::int64_t> tagLists = engineTagLists(m_engineLibraryPath, databaseRoot).ids();
-        for (const auto &root : db.root_playlists()) {
-            collectPlaylistMemberships(root, {}, 0, playlistIds, tagLists, playlistsByTrackId);
-        }
+        playlistsByTrackId = membershipsIn(read, m_engineLibraryPath);
+    } catch (const EnginePlaylistsBusy &) {
+        throw;
     } catch (const std::exception &e) {
         failOnLock(e);
         m_progress->warn(std::string("could not read playlists: ") + e.what());
@@ -1607,16 +1540,11 @@ std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> enginePlayl
     if (!engineExistsForReading(read)) {
         throw std::runtime_error("no Engine Library found at " + engineLibraryPath);
     }
-    auto db = openEngineForReading(read);
-    // Not caught, unlike the reader's: a refresh that cannot read the ids
-    // gives way to a whole read, which warns.
-    const PlaylistIdByParentAndTitle playlistIds = readPlaylistIds(read.rootUtf8());
-    const std::set<std::int64_t> tagLists = engineTagLists(engineLibraryPath, read.rootUtf8()).ids();
-    std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> membership;
-    for (const auto &root : db.root_playlists()) {
-        collectPlaylistMemberships(root, {}, 0, playlistIds, tagLists, membership);
-    }
-    return membership;
+    // Refuses a library of a kind Seabass does not know, as the full read does.
+    (void)openEngineForReading(read);
+    // Not caught, unlike the reader's: a refresh that cannot read them gives
+    // way to a whole read, which warns.
+    return membershipsIn(read, engineLibraryPath);
 }
 
 }  // namespace seabass::infrastructure::engine

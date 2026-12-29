@@ -694,6 +694,7 @@ add_library(seabass_core STATIC
     src/infrastructure/engine/libdjinterop_waveform_reader.cpp
     src/infrastructure/engine/libdjinterop_engine_cue_writer.cpp
     src/infrastructure/engine/engine_blob_check.cpp
+    src/infrastructure/engine/engine_playlist_tree.cpp
     src/infrastructure/engine/engine_playlists.cpp
     src/infrastructure/engine/engine_tag_tree.cpp
     src/infrastructure/engine/engine_track_rows.cpp
@@ -971,6 +972,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/engine/libdjinterop_waveform_reader.cpp
     src/infrastructure/engine/libdjinterop_engine_cue_writer.cpp
     src/infrastructure/engine/engine_blob_check.cpp
+    src/infrastructure/engine/engine_playlist_tree.cpp
     src/infrastructure/engine/engine_playlists.cpp
     src/infrastructure/engine/engine_tag_tree.cpp
     src/infrastructure/engine/engine_track_rows.cpp

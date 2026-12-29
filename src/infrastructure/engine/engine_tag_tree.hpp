@@ -38,6 +38,11 @@ struct EngineTagLists
 EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot,
                               std::string *error = nullptr);
 
+// The same by an m.db already read: its Information.uuid and its Playlist
+// rows, so that these and what they are held against are of one moment.
+EngineTagLists engineTagListsAmong(const std::string &engineLibraryPath, const std::string &libraryUuid,
+                                   const std::vector<domain::EngineListRow> &rows, std::string *error = nullptr);
+
 // For an edit that found playlists by a path or by titles: `ids` without the
 // tags' ones. Where only those were found it throws LeadsToTagLists, in words
 // for the DJ: `named` leads to a playlist Seabass keeps, and nothing of theirs goes there.
