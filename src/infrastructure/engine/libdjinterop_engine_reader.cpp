@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "application/path_key.hpp"
 #include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/database_read_copy.hpp"
@@ -18,6 +19,7 @@
 #include "infrastructure/paths/track_path_hook.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -145,11 +147,11 @@ std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> memberships
 // has an albumArtId, and the AlbumArt row it names says where the image is.
 // Two of its spellings are read here. An imported one's hash is a URI like
 // "image://fileart//media/<label>/PIONEER/Artwork/00001/a5_m.jpg" pointing
-// at a real external JPEG file on the stick; <label> is whatever volume
-// label the *original* Denon hardware mounted the stick under, not
-// necessarily this machine's, so this anchors on the stable
-// "PIONEER/Artwork/..." suffix instead of trying to match the volume
-// label. An older library keeps the image itself in AlbumArt.albumArt;
+// at a real external JPEG file on the stick; <label> is the volume label
+// the *original* Denon hardware mounted the stick under. The path before
+// "PIONEER/Artwork/..." is that machine's and is not used, but a label that
+// is not this stick's makes the number another export's (#644): see
+// readArtworkPaths(). An older library keeps the image itself in AlbumArt.albumArt;
 // see databaseArtworkFile(). seabass_core already links plain SQLite3
 // directly for LocalCueStore, so this doesn't add a new dependency; opened
 // as a second, independent, read-only connection to the same m.db
@@ -350,8 +352,12 @@ std::string databaseArtworkFile(sqlite3 *db, int &failures, std::int64_t albumAr
     return pathToUtf8(file);
 }
 
+// The tracks whose link names another stick or a computer are not in the map
+// but in `elsewhere`: what this stick has under the same number may be
+// another song's picture (#644).
 std::unordered_map<int64_t, std::string> readArtworkPaths(const std::string &engineLibraryPath,
-                                                         const std::string &databaseRoot)
+                                                         const std::string &databaseRoot,
+                                                         std::unordered_set<int64_t> &elsewhere)
 {
     std::unordered_map<int64_t, std::string> result;
     const std::filesystem::path root = pathFromUtf8(engineLibraryPath);
@@ -359,6 +365,7 @@ std::unordered_map<int64_t, std::string> readArtworkPaths(const std::string &eng
     // Engine Library folder itself, and "STICK/./Engine Library" keeps the
     // ".", so one cover would be spelled two ways.
     const std::filesystem::path stickRoot = pathFromUtf8(paths::normalStickRootForCatalogPath(engineLibraryPath));
+    const std::string stickLabel = stickLabelForArtwork(pathToUtf8(stickRoot));
     std::string dbPath = pathToUtf8(pathFromUtf8(databaseRoot) / "Database2" / "m.db");
 
     sqlite3 *db = nullptr;
@@ -385,6 +392,10 @@ std::unordered_map<int64_t, std::string> readArtworkPaths(const std::string &eng
         std::string hash = hashText ? reinterpret_cast<const char *>(hashText) : std::string();
         auto pos = hash.find("PIONEER/Artwork");
         if (pos == std::string::npos) {
+            continue;
+        }
+        if (artworkLinkNamesAnotherPlace(hash, stickLabel)) {
+            elsewhere.insert(trackId);
             continue;
         }
         // make_preferred(): hash.substr(pos) carries its own forward
@@ -419,6 +430,52 @@ std::unordered_map<int64_t, std::string> readArtworkPaths(const std::string &eng
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     return result;
+}
+
+// The covers of the tracks in `elsewhere` (readArtworkPaths()), from
+// rekordbox's list on this stick: its row for the same audio file says which
+// picture is the song's. That is how a stick renamed since keeps its covers.
+// One read of export.pdb, and only for a library that has such a link. A
+// song without a cover there is marked, and gets none here.
+void takeRekordboxCovers(std::vector<domain::Track> &tracks, const std::unordered_set<int64_t> &elsewhere,
+                         const std::string &engineLibraryPath, application::ProgressReporter &progress,
+                         const application::CancellationToken &cancel)
+{
+    if (elsewhere.empty()) {
+        return;
+    }
+    std::unordered_map<std::string, std::string> coverOf;
+    const std::filesystem::path pioneer =
+        pathFromUtf8(paths::normalStickRootForCatalogPath(engineLibraryPath)) / "PIONEER";
+    std::error_code ec;
+    if (std::filesystem::exists(pioneer / "rekordbox" / "export.pdb", ec)) {
+        try {
+            rekordbox::KaitaiRekordboxReader reader(pathToUtf8(pioneer));
+            reader.setTolerateDamagedEntries(true);
+            reader.setCancellationToken(cancel);
+            for (const domain::Track &track : reader.readTracks()) {
+                if (!track.filePath.empty() && !track.artworkPath.empty()) {
+                    coverOf.emplace(application::normalizedPathKey(track.filePath), track.artworkPath);
+                }
+            }
+        } catch (const application::OperationCancelled &) {
+            throw;
+        } catch (const std::exception &e) {
+            progress.warn(std::string("covers linked to another stick were not looked up in export.pdb: ") + e.what());
+        }
+    }
+    for (domain::Track &track : tracks) {
+        if (elsewhere.count(std::stoll(track.sourceId)) == 0) {
+            continue;
+        }
+        const auto cover = track.filePath.empty() ? coverOf.end()
+                                                  : coverOf.find(application::normalizedPathKey(track.filePath));
+        if (cover != coverOf.end()) {
+            track.artworkPath = cover->second;
+        } else {
+            track.artworkElsewhere = true;
+        }
+    }
 }
 
 // Track id -> cover, for the art that costs more than the catalog to find:
@@ -1161,6 +1218,7 @@ void LibdjinteropEngineReader::fillArtwork(std::vector<domain::Track> &tracks)
             const auto found = stored.find(std::stoll(track.sourceId));
             if (found != stored.end()) {
                 track.artworkPath = found->second;
+                track.artworkElsewhere = false;
             }
         } catch (const std::logic_error &) {
             // Not a row id: not a track of this catalog.
@@ -1346,8 +1404,9 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
     }
 
     std::unordered_map<int64_t, std::string> artworkByTrackId;
+    std::unordered_set<int64_t> artworkElsewhere;
     try {
-        artworkByTrackId = readArtworkPaths(m_engineLibraryPath, databaseRoot);
+        artworkByTrackId = readArtworkPaths(m_engineLibraryPath, databaseRoot, artworkElsewhere);
     } catch (const std::exception &e) {
         m_progress->warn(std::string("could not read album art: ") + e.what());
     }
@@ -1514,6 +1573,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
         m_progress->tick(++processed);
         m_cancel.throwIfCancelled();
     }
+    takeRekordboxCovers(tracks, artworkElsewhere, m_engineLibraryPath, *m_progress, m_cancel);
 
     m_progress->finish();
     return tracks;

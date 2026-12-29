@@ -304,6 +304,15 @@ bool sameStickLabel(std::string_view a, std::string_view b);
 // Cover Art page names.
 std::string stickLabelForArtwork(const std::string &stickRoot);
 
+// Whether a link to a rekordbox picture names another place than the stick
+// called `label`: another stick, or a folder of a computer. rekordbox numbers
+// its pictures per export, so the picture this stick has under the link's
+// number is then another song's as likely as not (#644). The name is the
+// folder PIONEER is in: "/media/<label>/PIONEER/..." as a player mounts a
+// stick, "/Volumes/<label>/PIONEER/..." on a Mac. A link that has none there
+// ("E:/PIONEER/...", "/PIONEER/...") names no place, and so not another one.
+bool artworkLinkNamesAnotherPlace(std::string_view reference, const std::string &label);
+
 // A player's links follow the stick's name, so a library copied onto a
 // stick with another label shows none of them: every
 // "image://fileart//media/WHALESHARK/..." row names a mount that stick

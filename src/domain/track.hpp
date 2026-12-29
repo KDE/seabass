@@ -412,6 +412,11 @@ struct Track
     // cover. A new row made from this track would go without it, and its
     // cover is no gap another copy may fill.
     bool artworkUnread = false;
+    // Engine's row links to a cover on another stick or a computer, and
+    // rekordbox's list on this one has none for the file (#644):
+    // `artworkPath` is empty for that reason. The cover inside the audio
+    // file is certain to be the song's.
+    bool artworkElsewhere = false;
     // Set by collapseCatalogRows(): another row spells this path differently,
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.

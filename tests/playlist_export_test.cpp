@@ -305,6 +305,34 @@ PlaylistExportRequest requestFor(const testing::EngineChangeStick &a, const test
     return request;
 }
 
+// Takes the cover off the track `id` in an export.pdb: its row's artwork id
+// becomes 0, "none". False when no row of the tracks table has the id.
+bool clearPdbCover(const fs::path &pdb, unsigned long id)
+{
+    std::string bytes = testing::fileBytes(pdb);
+    const auto u16 = [&bytes](std::size_t at) {
+        return static_cast<std::size_t>(static_cast<unsigned char>(bytes[at]) | static_cast<unsigned char>(bytes[at + 1]) << 8);
+    };
+    const auto u32 = [&u16](std::size_t at) { return u16(at) | u16(at + 2) << 16; };
+    const std::size_t pageSize = u32(4);
+    for (std::size_t page = pageSize; page + pageSize <= bytes.size(); page += pageSize) {
+        if (u32(page + 8) != 0 || (static_cast<unsigned char>(bytes[page + 27]) & 0x40) != 0) {
+            continue;  // not the tracks, or an index page
+        }
+        const std::size_t rows = u32(page + 24) & 0x1FFF;
+        for (std::size_t row = 0; row < rows; ++row) {
+            const std::size_t group = page + pageSize - row / 16 * 0x24;
+            const std::size_t at = page + 40 + u16(group - 6 - 2 * (row % 16));
+            if ((u16(group - 4) >> (row % 16) & 1) != 0 && u32(at + 72) == id) {
+                bytes.replace(at + 28, 4, std::string(4, '\0'));
+                std::ofstream(pdb, std::ios::binary | std::ios::trunc) << bytes;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 PreparedPlaylistExport prepare(const PlaylistExportRequest &request, const testing::EngineChangeStick &b)
 {
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
@@ -3660,8 +3688,63 @@ int main(int argc, char **argv)
     mainCueAlone("37", 1400.0, true, false, true);
     std::cout << "case 37 (A's m.db in write-ahead-log mode: nothing left beside it) done\n";
 
+    // 38. A track neither rekordbox library of A has a cover for, while its
+    //     Engine row links to one (#644). A link to another stick: the picture
+    //     A has under that number is not the song's, and does not go along.
+    //     One to A itself does.
+    {
+        const domain::Track song = *byPlace(readBack(a).rekordbox, a.root).at(key(first)).front();
+        require(clearPdbCover(a.pioneer / "rekordbox" / "export.pdb", std::stoul(song.sourceId)),
+                "38: the track's row in A's export.pdb");
+        {
+            const domain::Track one = *byPlace(readBack(a).oneLibrary, a.root).at(key(first)).front();
+            const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(a.pioneer));
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+            conn.exec("UPDATE content SET image_id = NULL WHERE content_id = " + one.sourceId);
+        }
+        const fs::path picture = a.pioneer / "Artwork" / "00001" / "a644.jpg";
+        fs::create_directories(picture.parent_path());
+        std::ofstream(picture, std::ios::binary) << "another song's";
+        const std::string engineId = byPlace(readBack(a).engine, a.root).at(key(first)).front()->sourceId;
+        const auto takesThePicture = [&](const std::string &label) {
+            bareAgain();
+            const std::string db = pathToUtf8(a.engine / "Database2" / "m.db");
+            require(testing::sqlExec(db, "INSERT OR REPLACE INTO AlbumArt (id, hash) VALUES (90644, 'image://fileart//media/" + label
+                                             + "/PIONEER/Artwork/00001/a644.jpg'); UPDATE Track SET albumArtId = 90644 WHERE id = "
+                                             + engineId + ";"),
+                    "38: the Engine row's link");
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
+            const Libraries onA = readBack(a);
+            require(byPlace(onA.rekordbox, a.root).at(key(first)).front()->artworkPath.empty()
+                        && byPlace(onA.oneLibrary, a.root).at(key(first)).front()->artworkPath.empty(),
+                    "38: neither rekordbox library has a cover for it");
+            bool taken = false;
+            PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
+            request.pictureReader = [&](const std::string &file) {
+                taken = taken || key(file) == key(pathToUtf8(picture));
+                return std::optional<CoverPictures>();
+            };
+            PreparedPlaylistExport ready = prepare(request, b);
+            for (const auto &row : ready.rows) {
+                if (row.status == PlaylistExportRow::Status::Unsure) {
+                    request.choices.unsure[row.sourceFile] = "copy";
+                }
+            }
+            ready = prepare(request, b);
+            require(ready.refusal.empty() && ready.staged, "38: the export is staged: " + ready.refusal);
+            const auto done = saveOnB(ready);
+            expect(done.error.isEmpty(), "38: it saves: " + done.error.toStdString());
+            return taken;
+        };
+        expect(!takesThePicture("ANOTHER"), "38: the picture of another song goes along");
+        expect(takesThePicture(pathToUtf8(a.root.filename())), "38: A's own does not go along");
+    }
+    std::cout << "case 38 (Engine's cover link to another stick: its number's picture on A stays behind) done\n";
+
     if (failures > 0) {
-        std::cerr << failures << " check(s) of cases 19 to 37 failed\n";
+        std::cerr << failures << " check(s) of cases 19 to 38 failed\n";
         return 1;
     }
     return 0;

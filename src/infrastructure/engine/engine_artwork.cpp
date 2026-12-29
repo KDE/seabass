@@ -647,6 +647,29 @@ std::string stickLabelForArtwork(const std::string &stickRoot)
     return volumeLabelOf(stickRoot);
 }
 
+bool artworkLinkNamesAnotherPlace(std::string_view reference, const std::string &label)
+{
+    std::string path(reference);
+    std::replace(path.begin(), path.end(), '\\', '/');
+    const auto tail = path.find(StickTail);
+    if (tail == std::string::npos) {
+        return false;
+    }
+    path.erase(tail);
+    for (const std::string_view scheme : {ImportedPrefix, std::string_view("fileart/")}) {
+        if (path.starts_with(scheme)) {
+            path.erase(0, scheme.size());
+        }
+    }
+    if (path.empty() || path.back() != '/') {
+        return !path.empty();  // "OLD PIONEER/Artwork": a folder of another name
+    }
+    path.pop_back();
+    const std::string name = path.substr(path.rfind('/') + 1);  // path-ok: npos + 1 is 0, the whole of it
+    const bool isDrive = name.size() == 2 && name[1] == ':';
+    return !name.empty() && !isDrive && !sameStickLabel(name, label);
+}
+
 namespace
 {
 // In the transaction `handle` is in. The links in `leave` keep their name.

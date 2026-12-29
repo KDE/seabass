@@ -24,10 +24,12 @@
 #include <vector>
 
 #include "application/ports/progress_reporter.hpp"
+#include "application/use_cases/collapse_catalog_rows.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -83,7 +85,8 @@ int main()
 {
     const fs::path source =
         seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine";
-    const fs::path library = seabass::testing::scratchRoot() / "seabass_engine_reader_db_artwork" / "Engine Library";
+    const fs::path library = seabass::testing::scratchRoot() / "seabass_engine_reader_db_artwork" / "STICK" / "Engine Library";
+    // The folder's name is the stick's, the one the fixture's links have.
     std::error_code ec;
     fs::remove_all(library.parent_path(), ec);
     fs::create_directories(library.parent_path());
@@ -225,7 +228,7 @@ int main()
         std::ofstream(onStick, std::ios::binary) << jpegImage;
         sqlite3 *db = nullptr;
         assert(sqlite3_open(seabass::pathToUtf8(library / "Database2" / "m.db").c_str(), &db) == SQLITE_OK);
-        setRow(db, 6, "image://fileart//media/ELSEWHERE/PIONEER/Artwork/00001/a6.jpg", "JUNK");
+        setRow(db, 6, "image://fileart//media/STICK/PIONEER/Artwork/00001/a6.jpg", "JUNK");
         sqlite3_stmt *stmt = nullptr;
         assert(sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO AlbumArt (id, hash, albumArt) VALUES (7, ?, 'JUNK');", -1,
                                   &stmt, nullptr)
@@ -601,7 +604,122 @@ int main()
         std::cout << "case 20 (an imported cover is under the stick root through any spelling of the folder) OK\n";
     }
 
-    fs::remove_all(library.parent_path(), ec);
+    // 21. A link names the stick its number is of (#644). One that names
+    //     another stick, or a folder of a computer, gets the cover rekordbox's
+    //     list here has for the same file, and none where it has none: the
+    //     picture with that number may be another song's. So a stick that was
+    //     renamed keeps its covers. A link that names this stick, or no
+    //     place, is followed as it always was.
+    {
+        using seabass::infrastructure::engine::artworkLinkNamesAnotherPlace;
+        const auto elsewhere = [](const std::string &link) { return artworkLinkNamesAnotherPlace(link, "MINE"); };
+        assert(!elsewhere("image://fileart//media/MINE/PIONEER/Artwork/00001/a5_m.jpg"));
+        assert(!elsewhere("image://fileart//media/mine/PIONEER/Artwork/00001/a5_m.jpg"));
+        assert(!elsewhere("image://fileart//Volumes/MINE/PIONEER/Artwork/00001/a5_m.jpg"));
+        assert(!elsewhere("image://fileart/E:/PIONEER/Artwork/00001/a5_m.jpg"));
+        assert(!elsewhere("image://fileart/E:\\PIONEER\\Artwork\\00001\\a5_m.jpg"));
+        assert(!elsewhere("/PIONEER/Artwork/00001/a5.jpg") && !elsewhere("PIONEER/Artwork/00001/a5.jpg"));
+        assert(!elsewhere("af2f6f87c56583adb67003735089017e2eb03572"));
+        assert(elsewhere("image://fileart//media/MINE2/PIONEER/Artwork/00001/a5_m.jpg"));
+        assert(elsewhere("image://fileart//Volumes/OTHER/PIONEER/Artwork/00001/a5_m.jpg"));
+        assert(elsewhere("image://fileart/C:\\Users\\dj\\PIONEER\\Artwork\\00001\\a5_m.jpg"));
+        assert(artworkLinkNamesAnotherPlace("image://fileart//media/MINE/PIONEER/Artwork/00001/a5_m.jpg", ""));
+
+        const fs::path stick = library.parent_path() / "links" / "MINE";
+        const fs::path engine = stick / "Engine Library";
+        const fs::path pioneer = stick / "PIONEER";
+        fs::create_directories(stick);
+        fs::copy(source, engine, fs::copy_options::recursive);
+        fs::copy(source.parent_path() / "rekordbox", pioneer, fs::copy_options::recursive);
+        // Songs rekordbox has here with a cover; Engine's rows of the fixture
+        // share no file with them, so five get one of theirs.
+        std::vector<seabass::domain::Track> songs;
+        for (auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(pioneer)).readTracks()) {
+            if (!track.filePath.empty() && !track.artworkPath.empty() && songs.size() < 5) {
+                songs.push_back(std::move(track));
+            }
+        }
+        assert(songs.size() == 5);
+        const std::string number = "PIONEER/Artwork/00001/a7_m.jpg";
+        const std::string numbered = seabass::pathToUtf8((stick / seabass::pathFromUtf8(number)).make_preferred());
+        for (const auto &song : songs) {
+            assert(song.artworkPath != numbered);
+        }
+        sqlite3 *db = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(engine / "Database2" / "m.db").c_str(), &db) == SQLITE_OK);
+        // `song` below 0: a file rekordbox does not have.
+        const auto link = [&](int track, int song, const std::string &reference) {
+            setRow(db, 90000 + track, reference, std::string());
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(db, "UPDATE Track SET albumArtId = ?, path = ? WHERE id = ?;", -1, &stmt, nullptr)
+                   == SQLITE_OK);
+            const std::string path = song < 0
+                ? "../Contents/only Engine has " + std::to_string(track) + ".mp3"
+                : seabass::pathToGenericUtf8(
+                      seabass::pathFromUtf8(songs[static_cast<std::size_t>(song)].filePath).lexically_relative(engine));
+            sqlite3_bind_int(stmt, 1, 90000 + track);
+            sqlite3_bind_text(stmt, 2, path.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(stmt, 3, track);
+            assert(sqlite3_step(stmt) == SQLITE_DONE);
+            sqlite3_finalize(stmt);
+        };
+        link(30, 0, "image://fileart//media/ANOTHER/" + number);
+        link(31, 1, "image://fileart//Users/dj/Music/" + number);
+        link(32, 2, "image://fileart//media/mine/" + number);
+        link(33, 3, "image://fileart//" + number);
+        link(34, -1, "image://fileart//media/ANOTHER/" + number);
+        link(35, -1, "image://fileart//Users/dj/Music/" + number);
+        // The stick's own picture, under the name it had before.
+        link(36, 4, "image://fileart//media/FORMER/"
+                        + seabass::pathToGenericUtf8(seabass::pathFromUtf8(songs[4].artworkPath).lexically_relative(stick)));
+        sqlite3_close(db);
+
+        const auto readTracks = [&] {
+            std::map<std::string, seabass::domain::Track> read;
+            seabass::infrastructure::engine::LibdjinteropEngineReader reader(seabass::pathToUtf8(engine));
+            for (auto &track : reader.readTracks()) {
+                std::string id = track.sourceId;
+                read.emplace(std::move(id), std::move(track));
+            }
+            return read;
+        };
+        auto read = readTracks();
+        assert(read.at("30").artworkPath == songs[0].artworkPath && "another stick's: rekordbox's for the same file");
+        assert(read.at("31").artworkPath == songs[1].artworkPath && "a computer's: the same");
+        assert(read.at("32").artworkPath == numbered && "this stick's: by its number");
+        assert(read.at("33").artworkPath == numbered && "no name in it: by its number");
+        assert(read.at("36").artworkPath == songs[4].artworkPath && "the stick was renamed: its cover stays");
+        for (const char *id : {"30", "31", "32", "33", "36"}) {
+            assert(!read.at(id).artworkElsewhere);
+        }
+        for (const char *id : {"34", "35"}) {
+            assert(read.at(id).artworkPath.empty() && read.at(id).artworkElsewhere && "none rather than a wrong one");
+        }
+
+        // What an export takes of a song rekordbox has here without a cover.
+        const auto collapsedCover = [&](const std::string &id) {
+            seabass::domain::Track bare;
+            bare.format = "rekordbox";
+            bare.sourceId = "1";
+            bare.filePath = read.at(id).filePath;
+            const auto files = seabass::application::collapseCatalogRows({bare, read.at(id)});
+            assert(files.size() == 1);
+            return files.front().artworkPath;
+        };
+        assert(collapsedCover("34").empty() && "nor does Engine's row fill it with a wrong one");
+        assert(collapsedCover("32") == numbered);
+
+        // Without rekordbox's list nothing says which picture is the song's.
+        fs::remove_all(pioneer / "rekordbox");
+        read = readTracks();
+        for (const char *id : {"30", "31", "36"}) {
+            assert(read.at(id).artworkPath.empty() && read.at(id).artworkElsewhere);
+        }
+        assert(read.at("32").artworkPath == numbered);
+        std::cout << "case 21 (a link to another stick or a computer never shows the picture of its number) OK\n";
+    }
+
+    fs::remove_all(library.parent_path().parent_path(), ec);
     std::cout << "engine_reader_db_artwork_test passed\n";
     return 0;
 }
