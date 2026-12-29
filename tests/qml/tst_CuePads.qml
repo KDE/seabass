@@ -1128,7 +1128,9 @@ TestCase {
             verify(popup.y >= 0 && popup.y + popup.height <= w.height, "inside the window");
         };
         fits();
-        verify(area.height >= Theme.scaled(72), "the waveform keeps " + area.height);
+        // Where the row under the pads gave its lines up, a little less.
+        const least = Theme.scaled(part(popup, "zoomFoot").oneLine === true ? 64 : 72);
+        verify(area.height >= least, "the waveform keeps " + area.height);
         if (data.tag === "small") {
             // The desktop's font may be taller than the one here: with as
             // little room, the waveform gives way and not the last row.
@@ -1257,6 +1259,66 @@ TestCase {
             compare(popup.height, popupHeight);
             fits();
         }
+        popup.close();
+        tryCompare(popup, "visible", false);
+    }
+
+    // Too low for the waveform at its least and a row of several lines, as a
+    // tall font makes it on Windows (#588): the row keeps one line, and a
+    // longer text is whole in a tooltip.
+    function test_lowWindowKeepsTheLastRow() {
+        SystemFontMetrics.generalPointSizeOverride = 14;
+        const player = createTemporaryObject(playerComponent, testCase, {position: 60120});
+        const pads = createTemporaryObject(padsComponent, testCase);
+        const w = createTemporaryObject(windowComponent, testCase, {width: 700, height: 780, player: player, pads: pads});
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        w.font.pointSize = 14;
+        const popup = w.popup;
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        waitForPolish(w);
+        const area = part(popup, "zoomArea");
+        const foot = part(popup, "zoomFoot");
+        const status = part(popup, "cuePadStatus");
+        const room = part(popup, "cuePadStatusRoom");
+        const text = part(popup, "cuePadBar").roomFor;
+        pads.message = text;
+        waitForPolish(w);
+        verify(room.lineCount > 1, "a usual text takes " + room.lineCount + " lines");
+        compare(status.lineCount, room.lineCount, "and has them where there is room");
+        compare(status.truncated, false);
+        // Half of what the lines but the first take is missing.
+        const line = room.implicitHeight / room.lineCount;
+        const lack = Math.round((room.implicitHeight - line) / 2);
+        const before = w.height;
+        const height = Math.round(before - (area.roomHeight - Theme.scaled(64)) - lack);
+        const end = () => foot.mapToItem(popup.contentItem, 0, foot.height).y;
+        w.height = height;
+        tryCompare(popup.parent, "height", height);
+        waitForPolish(w);
+        verify(end() <= popup.bodyRoom + 0.5, "the last row ends at " + end() + " of " + popup.bodyRoom);
+        verify(area.height >= Theme.scaled(64), "the waveform keeps " + area.height);
+        compare(status.text, text);
+        compare(status.lineCount, 1);
+        verify(status.truncated, "shortened");
+        mouseMove(status, status.width / 2, line / 2);
+        tryVerify(() => status.ToolTip.visible, 5000, "the whole text in a tooltip");
+        compare(status.ToolTip.text, text);
+        // Something short is whole, and has no tooltip.
+        pads.message = "3 unsaved changes.";
+        waitForPolish(w);
+        compare(status.truncated, false);
+        tryVerify(() => !status.ToolTip.visible, 5000, "no tooltip");
+        verify(end() <= popup.bodyRoom + 0.5, "the last row ends at " + end() + " of " + popup.bodyRoom);
+        mouseMove(w.contentItem, 1, 1);
+        // Taller again, all its lines are back.
+        pads.message = text;
+        w.height = before;
+        tryCompare(popup.parent, "height", before);
+        waitForPolish(w);
+        compare(status.truncated, false);
+        compare(status.lineCount, room.lineCount);
         popup.close();
         tryCompare(popup, "visible", false);
     }
