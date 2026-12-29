@@ -1647,7 +1647,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             }
         }
         if (library) {
-            m_libraryWatch->look(pathToUtf8(target));
+            m_libraryWatch->look(pathToUtf8(target), &contents);
         }
         // Said only now, with everything about this file done: its time
         // set back and, for a database, the old -wal, -shm and -journal

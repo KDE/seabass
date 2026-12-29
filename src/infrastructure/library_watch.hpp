@@ -7,6 +7,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,6 +15,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure
@@ -48,8 +50,10 @@ public:
     }
 
     // From here on the library `file` belongs to is as it is now: at the
-    // start, and after each write of Seabass's own.
-    void look(const std::string &file)
+    // start, and after each write of Seabass's own. `written`: what that write
+    // put into the library's own file. A virus scanner that has it at this
+    // look and lets it go is told from a program that wrote it by that (#543).
+    void look(const std::string &file, const std::string *written = nullptr)
     {
         const std::string main = mainFileOf(file);
         Library now{main, {}};
@@ -69,6 +73,11 @@ public:
         }
         if (now.files[0].writtenSince()) {
             now.held[1] = now.held[2] = true;
+        }
+        if (written && now.files[0].heldInStep()) {
+            now.known = [whole = hashing::toHex(hashing::Sha256::of(*written))](const std::string &its) -> std::optional<bool> {
+                return its == whole;
+            };
         }
         m_libraries[application::normalizedPathKey(main)] = std::move(now);
     }
@@ -137,6 +146,9 @@ private:
         // Another program had it with no sharing: at the look, or since for
         // the library's own file. A log also when it is known to be theirs.
         std::array<bool, 3> held{};
+        // What the library's own file was written with, where it was held at
+        // the look right after.
+        ContentStamp::Known known;
     };
 
     static std::string mainFileOf(const std::string &file)
@@ -211,8 +223,9 @@ private:
             if (now.looked != before.stamp.looked) {
                 one = Since::CannotTell;
             } else if (now.looked) {
-                one = now.sameAsFarAsRead(before.stamp) ? before.contentSince(pathFromUtf8(library.main + Suffixes[i]), now)
-                                                        : Since::Changed;
+                one = now.sameAsFarAsRead(before.stamp)
+                    ? before.contentSince(pathFromUtf8(library.main + Suffixes[i]), now, i == 0 ? library.known : ContentStamp::Known())
+                    : Since::Changed;
             }
             if (one == Since::Changed) {
                 return one;

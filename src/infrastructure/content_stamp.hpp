@@ -210,6 +210,9 @@ public:
     // want of sharing: another program had it open with no sharing. Not
     // where the read failed otherwise while one that shares it had it (#520).
     bool wasHeld() const { return m_heldUnshared; }
+    // Held at that look, and its time may hide a write from before it is let
+    // go of: contentSince() asks its `known` then.
+    bool heldInStep() const { return m_heldInStep; }
     // Held at the first look and let go of since, and it is not known whether
     // it was written in between (#543).
     bool mayBeWritten() const { return m_mayBeWritten; }
