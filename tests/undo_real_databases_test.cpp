@@ -111,6 +111,7 @@ int main(int argc, char **argv)
         auto *registry = EditSessionRegistry::instance();
         LibraryEditSession *session = registry->openSession(player ? QStringLiteral("real-player") : QStringLiteral("real"),
                                                             QStringLiteral("REAL"), stick.pioneerPath(), stick.enginePath());
+        readAgain(stick);  // as the page does: without it nothing is saved (#627)
         check(session->stage(testing::syncOntoRekordbox(
                   stick, target, {domain::CuePoint{domain::CuePoint::Kind::Hot, 1, 1234.0, "", ""}}))
                   && session->stage(testing::syncOntoEngine(stick)),

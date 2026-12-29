@@ -31,9 +31,6 @@ MessageDialog {
     readonly property bool due: root.registry !== null && root.registry.changedStick.libraryId !== undefined
         && root.registry.anyWriting !== true && root.registry.quitAfterSave !== true
         && !root.registry.stickRemovedSession && !root.stickAwayExpected
-    // Check and Repair ran on the page in front: a file it mended is no
-    // reason to take its result away.
-    property bool repairedHere: false
 
     // The lowest page in the stack that shows this library, or -1.
     function lowestPage(libraryId) {
@@ -70,28 +67,28 @@ MessageDialog {
             return;
         }
         const lowest = root.lowestPage(now.libraryId);
-        const stays = lowest < 0 || root.repairedHere;
-        root.repairedHere = false;
-        if (!stays) {
+        if (lowest >= 0 && now.repaired === true) {
+            // A file Check and Repair mended is no reason to take its
+            // result away. What the page read is still compared with, by a
+            // save and when the stick is back from a player later on.
+            root.registry.keepChangedStick();
+            return;
+        }
+        if (lowest >= 0) {
             root.closePages(lowest);
         }
         root.registry.dropChangedStick();
-        if (!stays) {
+        if (lowest >= 0) {
             root.changed = now;
             root.open();
         }
     }
 
     onDueChanged: Qt.callLater(root.look)
-    onStickAwayExpectedChanged: if (root.stickAwayExpected) root.repairedHere = true
     onClosed: Qt.callLater(root.look)
     Connections {
         target: root.registry
         function onChangedStickChanged() { Qt.callLater(root.look); }
-    }
-    Connections {
-        target: root.pages
-        function onCurrentItemChanged() { root.repairedHere = root.stickAwayExpected; }
     }
 
     severity: SeabassDialog.Warning

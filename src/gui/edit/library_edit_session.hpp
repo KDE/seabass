@@ -12,6 +12,7 @@
 #include <QVariantMap>
 
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -249,6 +250,15 @@ private:
     ReadMarks m_stagedFrom;
     std::shared_ptr<const ReadMarks> m_stagedFromRead;  // what went into it last
     void noteStagedFrom();
+    // The libraries staged changes write that no mark said anything about
+    // when they were staged. A later read does not vouch for them: they are
+    // not saved, and go when the last of them is dropped.
+    std::set<QString> m_stagedUnread;
+    // The stick went during a save, which may have left half of itself.
+    bool m_saveCutOff = false;
+    void noteStaged(const std::vector<QStringList> &formats);
+    // Why these changes are not saved then; empty when all is known.
+    QString refusalUnread() const;
     // m_lastBackups belong to a save that did not finish; see
     // adoptInterruptedSave() and undoLastSave().
     bool m_interruptedSave = false;

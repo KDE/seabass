@@ -15,8 +15,10 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/stick_read_marks.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
@@ -292,6 +294,14 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
         return std::filesystem::exists(pathFromUtf8(file), ec) && !ec;
     };
     const std::string pioneer = pioneerRoot.toStdString();
+    // Browse shows one library, and an edit goes to all of them: what this
+    // reads of the others is what the edit is made for (#627).
+    const std::string root =
+        infrastructure::paths::normalStickRootForCatalogPath(pioneer.empty() ? enginePath.toStdString() : pioneer);
+    std::map<std::string, ReadMarks> before;
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        before[format] = databaseMarks(format, pathFromUtf8(root));
+    }
     if (!pioneer.empty() && isThere(exportPdbOf(pioneer))) {
         int count = 0;
         bool folder = false;
@@ -350,6 +360,11 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 where.withFile << library;
             }
         }
+    }
+    for (const QString &library : where.onStick) {
+        const std::string format = library.toStdString();
+        StickReadMarks::instance().putBack(
+            root, marksOfRead(format, before[format], databaseMarks(format, pathFromUtf8(root))));
     }
     return where;
 }

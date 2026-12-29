@@ -152,6 +152,15 @@ by its button only. It waits for a running write. Times count as equal
 within two seconds, "differs" is all that is asked (some players have no
 clock), and Seabass's own saves renew the marks.
 
+A save of a library nobody marked before its changes were staged is refused
+too, in words: a forgotten mark costs opening the page again, never a cue.
+Marks are how the files were before the read, and go when no page in the
+window shows the stick any more (`setOpenPages()`), which counts Library
+Health's list, a page without a session. A stick pulled during a save leaves
+no marks: what is still staged is not saved, Undo Last Save or a new read is
+the way on. What Check and Repair changes closes no page, and only its own
+trip counts as the repair.
+
 ## Two instances
 
 - A second window sees READ ONLY on every library-manipulating card of

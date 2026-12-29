@@ -182,15 +182,38 @@ TestCase {
         compare(t.registry.drops, 0);
         t[data.target][data.property] = data.idle;
         tryCompare(t.registry, "drops", 1);
-        if (data.property === "stickAwayExpected") {
-            // Its own repair: the page keeps its result.
-            wait(200);
-            compare(t.stack.depth, 2);
-            compare(t.dialog.opened, false);
-        } else {
-            tryCompare(t.dialog, "opened", true);
-            compare(t.stack.depth, 1);
-        }
+        tryCompare(t.dialog, "opened", true);
+        compare(t.stack.depth, 1);
+    }
+
+    // Check and Repair: the page keeps its result, and what it read is not
+    // forgotten. A player afterwards is a change like any other.
+    function test_aRepairThenAPlayer() {
+        const t = make();
+        t.dialog.stickAwayExpected = true;
+        t.registry.changedStick = Object.assign({repaired: true}, testCase.changed(0));
+        t.dialog.stickAwayExpected = false;
+        tryCompare(t.registry, "keeps", 1);
+        wait(200);
+        compare(t.stack.depth, 2);
+        compare(t.dialog.opened, false);
+        compare(t.registry.drops, 0);
+        t.registry.changedStick = Object.assign({repaired: false}, testCase.changed(0));
+        tryCompare(t.dialog, "opened", true);
+        compare(t.registry.drops, 1);
+        compare(t.stack.depth, 1);
+    }
+
+    // A repair that changed nothing here says nothing, and leaves nothing
+    // behind that would swallow the next change.
+    function test_aRepairWithoutAChangeThenAPlayer() {
+        const t = make();
+        t.dialog.stickAwayExpected = true;
+        t.dialog.stickAwayExpected = false;
+        wait(200);
+        t.registry.changedStick = testCase.changed(0);
+        tryCompare(t.dialog, "opened", true);
+        compare(t.stack.depth, 1);
     }
 
     function test_anotherSticksPagesStay() {

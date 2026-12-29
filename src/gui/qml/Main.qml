@@ -418,6 +418,11 @@ ApplicationWindow {
         pages: stackView
         stickAwayExpected: window.currentPageExpectsStickAway()
     }
+    Binding {
+        target: EditSessionRegistry
+        property: "stickAwayExpected"
+        value: window.currentPageExpectsStickAway()
+    }
 
     // Pushes the resolved Material colors + the theme toggle into the
     // Theme singleton. A pure-QML singleton has no place in the visual

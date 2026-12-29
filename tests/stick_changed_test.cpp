@@ -21,13 +21,17 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "engine_change_fixture.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
@@ -124,6 +128,46 @@ void trip(gui::MediaController &media, EditSessionRegistry *registry, const test
     emit media.stickReturned(id, QStringLiteral("filesystem"));
     registry->acknowledgeStickReturned();
 }
+
+// The stick goes while this change is written, with others still to come:
+// every library file is somewhere else from then on.
+class PulledWhileWriting : public gui::PendingChange
+{
+public:
+    PulledWhileWriting(testing::EngineChangeStick stick, QString owner) : m_stick(std::move(stick)), m_owner(std::move(owner)) {}
+    QString id() const override { return QStringLiteral("test:pulled"); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("a change the stick goes under"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    std::vector<gui::BackupTarget> filesToBackup(gui::SaveContext &) const override
+    {
+        gui::BackupTarget target;
+        target.file = m_stick.db;
+        target.label = "test";
+        return {target};
+    }
+    gui::ChangeOutcome apply(gui::SaveContext &ctx) override
+    {
+        move(m_stick, false);
+        application::CancellationToken stop = ctx.cancel();
+        stop.cancel();
+        return gui::ChangeOutcome::success();
+    }
+    static void move(const testing::EngineChangeStick &stick, bool back)
+    {
+        for (const fs::path &file : {pathFromUtf8(stick.db), stick.pioneer / "rekordbox" / "export.pdb",
+                                     stick.pioneer / "rekordbox" / "exportLibrary.db"}) {
+            fs::path away = file;
+            away += ".away";
+            fs::rename(back ? away : file, back ? file : away);
+        }
+    }
+
+private:
+    testing::EngineChangeStick m_stick;
+    QString m_owner;
+};
 
 struct Case
 {
@@ -330,6 +374,161 @@ int main(int argc, char **argv)
         registry->dropChangedStick();
         registry->closeSession(id);
         media.closeFolder(root);
+    }
+
+    // Library Health's list reads the stick and has no session; its checks
+    // show what it read. One is opened and closed, the stick goes to a
+    // player, and the next one saves. The same after Check and Repair.
+    for (const bool repaired : {false, true}) {
+        std::cout << "== a second check of Library Health" << (repaired ? ", after a repair" : "") << "\n";
+        const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_hub_" + std::to_string(++number));
+        const QString root = gui::pathToQString(stick.root);
+        check(media.openFolder(root).isEmpty(), "the folder is listed");
+        const QString id = media.libraryIdForMountPoint(root);
+        QObject hub;
+        registry->setOpenPages({QVariantMap{{QStringLiteral("page"), QVariant::fromValue(&hub)},
+                                            {QStringLiteral("path"), stick.pioneerPath()},
+                                            {QStringLiteral("label"), QStringLiteral("GIG")}}});
+        readAll(stick);
+        registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+        registry->closeSession(id);
+        check(!registry->hasSession(id), "precondition: the first check's session is gone");
+        check(!StickReadMarks::instance().of(testing::stickRootOf(stick))->empty(), "what the list read is still known");
+        if (repaired) {
+            QSignalSpy told(registry, &EditSessionRegistry::changedStickChanged);
+            registry->setStickAwayExpected(true);
+            trip(media, registry, stick, [&] { moveTime(stick.pioneer / "rekordbox" / "export.pdb", std::chrono::hours(1)); });
+            registry->setStickAwayExpected(false);
+            check(!told.isEmpty() || told.wait(60000), "what the repair changed is noticed");
+            check(registry->changedStick().value(QStringLiteral("repaired")).toBool(), "as the repair's");
+            registry->keepChangedStick();
+            readAll(stick);  // the list, by itself
+        }
+        LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+        QSignalSpy told(registry, &EditSessionRegistry::changedStickChanged);
+        trip(media, registry, stick, [&] {
+            check(testing::sqlExec(stick.db, "UPDATE Track SET rating = 60 WHERE id = 6;"), "a player writes");
+            moveTime(pathFromUtf8(stick.db), std::chrono::minutes(1));
+        });
+        check(!told.isEmpty() || told.wait(60000), "told when it is back");
+        const QVariantMap changed = registry->changedStick();
+        check(changed.value(QStringLiteral("what")).toString() == QStringLiteral("the Engine DJ library has") + since
+                  && !changed.value(QStringLiteral("repaired")).toBool(),
+              "a player's change: " + changed.value(QStringLiteral("what")).toString().toStdString());
+        registry->keepChangedStick();
+        check(session->stage(testing::syncOntoEngine(stick)), "staged from what the list read");
+        const auto before = everyFile(stick);
+        const QString error = errorOf(session, [&] { session->save(); });
+        check(error.contains(QStringLiteral("the Engine DJ library has")), "not saved: " + error.toStdString());
+        check(everyFile(stick) == before, "nothing was written");
+        registry->dropChangedStick();
+        registry->closeSession(id);
+        readAll(stick);
+        check(!StickReadMarks::instance().of(testing::stickRootOf(stick))->empty(), "the list is still open");
+        registry->setOpenPages({});
+        check(StickReadMarks::instance().of(testing::stickRootOf(stick))->empty(), "forgotten with the list");
+        media.closeFolder(root);
+    }
+
+    // Nothing known of a library a change writes: not saved, and a read
+    // after the change was staged does not vouch for it.
+    for (const bool engine : {true, false}) {
+        std::cout << "== nobody read " << (engine ? "Engine" : "rekordbox") << "\n";
+        const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_unread_" + std::to_string(++number));
+        const domain::Track target = testing::rekordboxTracks(stick, 1).at(0);
+        const auto change = [&]() -> std::unique_ptr<gui::PendingChange> {
+            if (engine) {
+                return testing::syncOntoEngine(stick);
+            }
+            return testing::syncOntoRekordbox(stick, target, {domain::CuePoint{domain::CuePoint::Kind::Hot, 1, 1234.0, "", ""}});
+        };
+        const QString id = QStringLiteral("unread-%1").arg(number);
+        LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+        LibraryCatalogCache::instance().tracksFor(engine ? "rekordbox" : "engine",
+                                                  engine ? pathToUtf8(stick.pioneer) : stick.engineUtf8(),
+                                                  LibraryCatalogCache::Detail::Full);
+        check(session->stage(change()), "a change is staged");
+        for (const bool readSince : {false, true}) {
+            if (readSince) {
+                readAll(stick);
+            }
+            const auto before = everyFile(stick);
+            const QVariantMap saved = summaryOf(session, [&] { session->save(); });
+            const QString error = saved.value(QStringLiteral("error")).toString();
+            check(error.contains(QStringLiteral("can't tell whether ")
+                                 + (engine ? QStringLiteral("the Engine DJ library") : QStringLiteral("the rekordbox library"))
+                                 + QStringLiteral(" changed"))
+                      && error.contains(QStringLiteral("Nothing was written")),
+                  "not saved: " + error.toStdString());
+            check(!saved.value(QStringLiteral("stickChanged")).toBool(), "and the page says so");
+            check(everyFile(stick) == before && session->dirty(), "nothing was written, still staged");
+        }
+        session->discard();
+        check(session->stage(change()), "staged again after the read");
+        const QString error = errorOf(session, [&] { session->save(); });
+        check(error.isEmpty(), "saved " + error.toStdString());
+        registry->closeSession(id);
+    }
+
+    // Browse shows one library, and a playlist edit goes to all three: the
+    // look for the playlist is a read of the others.
+    {
+        std::cout << "== a playlist edit from a page that read rekordbox alone\n";
+        const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_playlist");
+        LibraryEditSession *session = registry->openSession(QStringLiteral("playlist"), QStringLiteral("GIG"),
+                                                            stick.pioneerPath(), stick.enginePath());
+        LibraryCatalogCache::instance().tracksFor("rekordbox", pathToUtf8(stick.pioneer), LibraryCatalogCache::Detail::Full);
+        const auto create = [&](const std::string &name) {
+            const auto where = gui::playlistWhereabouts(stick.pioneerPath(), stick.enginePath(), name);
+            check(where.onStick.size() == 3 && where.having.isEmpty(), "three libraries, none has it");
+            return std::make_unique<gui::CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), name, where.onStick);
+        };
+        check(session->stage(create("Made Here")), "staged");
+        const QString error = errorOf(session, [&] { session->save(); });
+        check(error.isEmpty(), "saved " + error.toStdString());
+        check(session->stage(create("Made Later")), "staged");
+        check(testing::sqlExec(stick.db, "UPDATE Track SET rating = 60 WHERE id = 6;"), "a player writes");
+        moveTime(pathFromUtf8(stick.db), std::chrono::minutes(1));
+        const QString refused = errorOf(session, [&] { session->save(); });
+        check(refused.contains(QStringLiteral("the Engine DJ library has")), "not saved: " + refused.toStdString());
+        registry->dropChangedStick();
+        registry->closeSession(QStringLiteral("playlist"));
+    }
+
+    // The stick goes during a save, to a player, and comes back.
+    {
+        std::cout << "== pulled during a save\n";
+        const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_pulled");
+        LibraryEditSession *session = registry->openSession(QStringLiteral("pulled"), QStringLiteral("GIG"),
+                                                            stick.pioneerPath(), stick.enginePath());
+        readAll(stick);
+        auto rest = testing::syncOntoEngine(stick);
+        check(session->stage(std::make_unique<PulledWhileWriting>(stick, rest->owner())) && session->stage(std::move(rest)),
+              "two changes are staged");
+        summaryOf(session, [&] { session->save(); });
+        check(session->dirty() && !fs::exists(pathFromUtf8(stick.db)), "precondition: one is left, the stick is out");
+        PulledWhileWriting::move(stick, true);
+        check(testing::sqlExec(stick.db, "UPDATE Track SET rating = 60 WHERE id = 6;"), "a player writes");
+        moveTime(pathFromUtf8(stick.db), std::chrono::minutes(1));
+        for (const bool readSince : {false, true}) {
+            if (readSince) {
+                readAll(stick);
+            }
+            const auto before = everyFile(stick);
+            const QString error = errorOf(session, [&] { session->save(); });
+            check(error.contains(QStringLiteral("taken out during the last save"))
+                      && error.contains(QStringLiteral("Undo Last Save")),
+                  "the rest is not saved: " + error.toStdString());
+            check(everyFile(stick) == before && session->dirty(), "nothing was written, still staged");
+        }
+        check(session->canUndo(), "Undo Last Save is there");
+        session->discard();
+        check(session->stage(testing::syncOntoEngine(stick)), "staged from what is there now");
+        const QString error = errorOf(session, [&] { session->save(); });
+        check(error.isEmpty(), "saved " + error.toStdString());
+        registry->closeSession(QStringLiteral("pulled"));
     }
 
     registry->setMediaController(nullptr);

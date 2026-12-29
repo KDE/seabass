@@ -91,6 +91,7 @@
 #include "gui/media_controller.hpp"
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/rekordbox_export_sync_list_model.hpp"
+#include "gui/stick_read_marks.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
@@ -201,6 +202,17 @@ void analyze(RekordboxExportSyncController &controller, const testing::EngineCha
     }
     assert(controller.errorMessage().isEmpty());
     assert(controller.analyzed());
+}
+
+// The stick as it is now counts as what the page shows.
+void pageHasRead(const testing::EngineChangeStick &stick)
+{
+    auto &marks = seabass::gui::StickReadMarks::instance();
+    const std::string root = testing::stickRootOf(stick);
+    marks.forget(root);
+    for (const char *format : {"rekordbox", "engine"}) {
+        marks.putBack(root, seabass::gui::databaseMarks(format, stick.root));
+    }
 }
 
 LibraryEditSession *sessionOf(const testing::EngineChangeStick &stick)
@@ -1627,12 +1639,15 @@ void testFolderDeleteHoldingEngineOwn()
             std::cout << "  lists: " << row << "\n";
         }
         assert(sameList(want, got));
+        // Made after the analysis: what the plan could not see. And not
+        // seen as somebody else's write either, which would end the save
+        // before the delete is tried (#627).
+        const std::string enginePath = pathToUtf8(stick.engine);
+        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home/T73 Mine") > 0);
+        pageHasRead(stick);
         controller.stageSelected();
         assert(controller.errorMessage().isEmpty());
         LibraryEditSession *session = sessionOf(stick);
-        // Made after the analysis: what the plan could not see.
-        const std::string enginePath = pathToUtf8(stick.engine);
-        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home/T73 Mine") > 0);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
         for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
@@ -1882,6 +1897,7 @@ void saveOwn(const testing::EngineChangeStick &stick, Changes changes)
 {
     LibraryEditSession *session = sessionOf(stick);
     session->setLibraryPaths(stick.pioneerPath(), stick.enginePath());
+    pageHasRead(stick);
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     const bool staged = session->stageAll(std::move(changes));
     assert(staged);

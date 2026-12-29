@@ -56,6 +56,7 @@ class EditSessionRegistry : public QObject
     // pending}: what changed in words, and how many staged changes were
     // made for the library as it was. Empty when there is none.
     Q_PROPERTY(QVariantMap changedStick READ changedStick NOTIFY changedStickChanged)
+    Q_PROPERTY(bool stickAwayExpected READ stickAwayExpected WRITE setStickAwayExpected NOTIFY stickAwayExpectedChanged)
     Q_PROPERTY(bool quitAfterSave READ quitAfterSave WRITE setQuitAfterSave NOTIFY quitAfterSaveChanged)
 
 public:
@@ -85,6 +86,11 @@ public:
     Q_INVOKABLE void dropChangedStick();
     // They stay for now. Save asks again, and writes nothing.
     Q_INVOKABLE void keepChangedStick();
+    // The page in front takes its stick away on purpose, for Check and
+    // Repair: changedStick() says "repaired" for what differs after that,
+    // and only after that. Set by the window.
+    bool stickAwayExpected() const { return m_stickAwayExpected; }
+    void setStickAwayExpected(bool value);
     // "the rekordbox library and the cue points of 3 tracks have changed
     // on the stick since Seabass read it"
     static QString describe(const StickChange &change);
@@ -204,10 +210,13 @@ public:
     application::LibraryEditLock lockTemplate(const QString &libraryId, const QString &stickLabel,
                                               const QString &mountPoint) const;
     void sessionStateChanged();
-    void reportChangedStick(const QString &libraryId, const QString &stickRoot, const StickChange &change);
+    void reportChangedStick(const QString &libraryId, const QString &stickRoot, const StickChange &change,
+                            bool repaired = false);
     // A save wrote to the stick: a comparison still running is not to
     // take that for somebody else's.
     void stickSavedTo(const QString &libraryId);
+    // What was read from a stick that is out now; empty for any other.
+    std::shared_ptr<const ReadMarks> marksAway(const QString &libraryId) const;
     static QVariantMap holderToVariant(const std::optional<application::LibraryEditLock> &holder);
 
 signals:
@@ -217,6 +226,7 @@ signals:
     void mediaControllerChanged();
     void stickRemovedSessionChanged();
     void changedStickChanged();
+    void stickAwayExpectedChanged();
     void quitAfterSaveChanged();
     // Forwarded from every session, for the window's quit flow.
     void saveFinished(const QString &libraryId, const QVariantMap &summary);
@@ -258,13 +268,23 @@ private:
     std::vector<PageStick> m_pageSticks;
     // What was read from the sticks that are out, by library id, and which
     // comparison of a returned one counts: a later pull or save ends it.
-    std::map<QString, std::shared_ptr<const ReadMarks>> m_away;
+    struct Away
+    {
+        std::shared_ptr<const ReadMarks> marks;
+        bool repaired = false;
+    };
+    std::map<QString, Away> m_away;
+    bool m_stickAwayExpected = false;
+    // The pages that show the stick, for StickReadMarks; without any, and
+    // without a session, what was read from it is forgotten.
+    void notePages(const std::string &stickRoot);
     std::map<QString, int> m_comparison;
     struct ChangedStick
     {
         QString libraryId;
         QString stickRoot;
         StickChange change;
+        bool repaired = false;
     };
     std::vector<ChangedStick> m_changedSticks;
     QTimer m_heartbeat;

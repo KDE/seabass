@@ -230,6 +230,7 @@ void EngineLibraryCreatorController::onCreateFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
+    StickReadMarks::instance().forgetEngine(stickRootOf(m_rekordboxPath).toStdString());
     m_writeHold.release();
     setBusy(false);
     emit cancellableChanged();

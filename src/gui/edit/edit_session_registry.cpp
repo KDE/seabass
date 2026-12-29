@@ -13,6 +13,7 @@
 #include <exception>
 #include <filesystem>
 #include <optional>
+#include <set>
 
 #include "application/path_key.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -222,7 +223,7 @@ LibraryEditSession *EditSessionRegistry::openSession(const QString &libraryId, c
     LibraryEditSession *session = ensureSession(libraryId, stickLabel);
     session->setLibraryPaths(rekordboxPath, enginePath);
     session->addRef();
-    StickReadMarks::instance().setPages(session->stickRootOnDisk(), session->refs());
+    notePages(session->stickRootOnDisk());
     return session;
 }
 
@@ -233,7 +234,7 @@ void EditSessionRegistry::closeSession(const QString &libraryId)
         return;
     }
     session->release();
-    StickReadMarks::instance().setPages(session->stickRootOnDisk(), session->refs());
+    notePages(session->stickRootOnDisk());
     dropIfIdle(session);
 }
 
@@ -245,13 +246,36 @@ void EditSessionRegistry::dropIfIdle(LibraryEditSession *session)
     // holding the lock stays (the stick-removed flow relies on that).
     if (session->refs() == 0 && !session->dirty() && !session->writing() && !session->lockHeld()
         && session != m_stickRemovedSession) {
-        // Nothing shows this library any more: the next page's reads say
-        // what it is compared with.
-        StickReadMarks::instance().forget(session->stickRootOnDisk());
+        const std::string stickRoot = session->stickRootOnDisk();
         m_sessions.erase(libraryId);
+        notePages(stickRoot);
         session->deleteLater();
         emit sessionsChanged();
         emit stateChanged();
+    }
+}
+
+void EditSessionRegistry::notePages(const std::string &stickRoot)
+{
+    int sessions = 0;
+    int opened = 0;
+    for (const auto &[id, session] : m_sessions) {
+        if (application::samePath(session->stickRootOnDisk(), stickRoot)) {
+            ++sessions;
+            opened += session->refs();
+        }
+    }
+    // Library Health's list reads a stick and has no session of its own: it
+    // still shows what it read when one of its checks is closed.
+    const auto listed = static_cast<int>(
+        std::count_if(m_pageSticks.begin(), m_pageSticks.end(), [&](const PageStick &page) {
+            return application::samePath(page.root.toStdString(), stickRoot);
+        }));
+    StickReadMarks::instance().setPages(stickRoot, std::max(opened, listed));
+    if (sessions == 0 && listed == 0) {
+        // Nothing shows this library any more: the next page's reads say
+        // what it is compared with.
+        StickReadMarks::instance().forget(stickRoot);
     }
 }
 
@@ -418,7 +442,16 @@ void EditSessionRegistry::setOpenPages(const QVariantList &pages)
         }
         now.push_back({page, root, entry.value(QStringLiteral("label")).toString(), stickIdentityAt(root)});
     }
+    std::set<std::string> roots;
+    for (const std::vector<PageStick> *list : {&m_pageSticks, &now}) {
+        for (const PageStick &page : *list) {
+            roots.insert(page.root.toStdString());
+        }
+    }
     m_pageSticks = std::move(now);
+    for (const std::string &root : roots) {
+        notePages(root);
+    }
 }
 
 bool EditSessionRegistry::swapped(const PageStick &opened) const
@@ -628,7 +661,21 @@ void EditSessionRegistry::onStickGone(const QString &stickRoot)
         return;
     }
     ++m_comparison[libraryId];
-    m_away[libraryId] = marks;
+    m_away[libraryId] = {marks, m_stickAwayExpected};
+}
+
+std::shared_ptr<const ReadMarks> EditSessionRegistry::marksAway(const QString &libraryId) const
+{
+    const auto away = m_away.find(libraryId);
+    return away == m_away.end() ? std::make_shared<const ReadMarks>() : away->second.marks;
+}
+
+void EditSessionRegistry::setStickAwayExpected(bool value)
+{
+    if (m_stickAwayExpected != value) {
+        m_stickAwayExpected = value;
+        emit stickAwayExpectedChanged();
+    }
 }
 
 void EditSessionRegistry::compareReturnedStick(const QString &libraryId)
@@ -638,7 +685,8 @@ void EditSessionRegistry::compareReturnedStick(const QString &libraryId)
     if (away == m_away.end() || !stick || !stick->mounted) {
         return;
     }
-    const std::shared_ptr<const ReadMarks> marks = away->second;
+    const std::shared_ptr<const ReadMarks> marks = away->second.marks;
+    const bool repaired = away->second.repaired;
     m_away.erase(away);
     const std::string root = stick->mountPoint;
     // At once, for a change staged before the answer is there.
@@ -646,11 +694,11 @@ void EditSessionRegistry::compareReturnedStick(const QString &libraryId)
     const int comparison = ++m_comparison[libraryId];
     // In the background: thousands of files on a stick just plugged in.
     auto *watcher = new QFutureWatcher<StickChange>(this);
-    connect(watcher, &QFutureWatcher<StickChange>::finished, this, [this, watcher, libraryId, root, comparison] {
+    connect(watcher, &QFutureWatcher<StickChange>::finished, this, [this, watcher, libraryId, root, comparison, repaired] {
         watcher->deleteLater();
         const StickChange change = watcher->result();
         if (change.any() && m_comparison[libraryId] == comparison) {
-            reportChangedStick(libraryId, QString::fromStdString(root), change);
+            reportChangedStick(libraryId, QString::fromStdString(root), change, repaired);
         }
     });
     watcher->setFuture(QtConcurrent::run([marks, root] {
@@ -674,14 +722,15 @@ void EditSessionRegistry::stickSavedTo(const QString &libraryId)
     m_away.erase(libraryId);
 }
 
-void EditSessionRegistry::reportChangedStick(const QString &libraryId, const QString &stickRoot, const StickChange &change)
+void EditSessionRegistry::reportChangedStick(const QString &libraryId, const QString &stickRoot, const StickChange &change,
+                                             bool repaired)
 {
     const auto known = std::find_if(m_changedSticks.begin(), m_changedSticks.end(),
                                     [&](const ChangedStick &changed) { return changed.libraryId == libraryId; });
     if (known != m_changedSticks.end()) {
-        *known = {libraryId, stickRoot, change};
+        *known = {libraryId, stickRoot, change, repaired};
     } else {
-        m_changedSticks.push_back({libraryId, stickRoot, change});
+        m_changedSticks.push_back({libraryId, stickRoot, change, repaired});
     }
     emit changedStickChanged();
 }
@@ -702,6 +751,7 @@ QVariantMap EditSessionRegistry::changedStick() const
     return {{QStringLiteral("libraryId"), changed.libraryId},
             {QStringLiteral("label"), label},
             {QStringLiteral("what"), describe(changed.change)},
+            {QStringLiteral("repaired"), changed.repaired},
             {QStringLiteral("pending"), session ? session->pendingCount() : 0}};
 }
 

@@ -53,6 +53,8 @@ struct SaveLoopResult
     // read files' marks as this save left them.
     StickChange changedBefore;
     std::optional<ReadMarks> readAs;
+    // The stick was gone when the save ended, which had begun to write.
+    bool cutOff = false;
     // Bytes freed by releasing old automatic backups after this save,
     // which only happens when the stick was below its headroom. Worth
     // surfacing because the user's undo history just got shorter -- but
