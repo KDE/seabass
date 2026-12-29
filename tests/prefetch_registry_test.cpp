@@ -176,11 +176,12 @@ int main()
         int owner = 0;
         PrefetchRegistry::Ticket stuck;
         std::future<PrefetchRegistry::WriteScope> writer;
-        explicit Pulled(const std::string &identity)
+        explicit Pulled(const std::string &identity, const std::string &serial = {})
         {
             stuck = registry.begin("/media/a/PIONEER", CancellationToken(), &owner, "k", [] {});
             PrefetchRegistry::WaitOptions options;
             options.stickIdentity = identity;
+            options.stickSerial = serial;
             writer = writeAsync(registry, "/media/a", options);
             assert(stillWaiting(writer));
             registry.stickGone("/media/a");
@@ -206,6 +207,14 @@ int main()
         pulled.registry.stickBack("/media/a", "uuid-b", true);
         assert(pulled.ended() == PrefetchRegistry::Entered::StickGone);
         std::cout << "case 7 (a different strong stick back at the place: the writer ends) OK\n";
+    }
+    // An exact copy of its stick has the same identity (#626): only the USB
+    // serial tells them apart, where both are known.
+    for (const std::string serial : {"TWO", "ONE", ""}) {
+        Pulled pulled("uuid-a", "ONE");
+        pulled.registry.stickBack("/media/a", "uuid-a", true, serial);
+        assert(pulled.ended() == (serial == "TWO" ? PrefetchRegistry::Entered::StickGone : PrefetchRegistry::Entered::Clear));
+        std::cout << "case 7a (back with the serial '" << serial << "') OK\n";
     }
     // And a stick swapped at the place without the writer seeing its own
     // go (both in one detection): the writer ends too.

@@ -149,6 +149,8 @@ struct RestoreOptions
     // reads on it is restored onto only when this very stick comes back
     // to its place (#229).
     std::string targetIdentity;
+    // Its USB serial, empty when not known: tells it from an exact copy (#626).
+    std::string targetSerial;
     // Exact only. Set: of the files and folders on the target that are not
     // in the backup, only these may be removed (stick-relative, as an
     // earlier run's RestoreSummary::extrasFound gave them). Carrying on

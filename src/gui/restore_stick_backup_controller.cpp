@@ -874,6 +874,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.checkEveryFile = checkEveryFile;
     options.cancel = m_cancel;
     options.targetIdentity = m_lastTargetIdentity.toStdString();
+    options.targetSerial = EditSessionRegistry::instance()->stickIdentityAt(targetRoot).hardwareSerial;
     options.targetPartlyRestored = carryOnRun || m_recordBefore.has_value();
     if (carryOnRun && exact) {
         const std::vector<std::string> atStop = m_extrasAtStop.value_or(std::vector<std::string>{});

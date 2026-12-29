@@ -205,6 +205,10 @@ public:
         // back at its place has this very identity; empty, nothing that
         // comes back is trusted, and the task ends.
         std::string stickIdentity;
+        // Its USB serial, where one is known: an exact copy of the stick
+        // has the same strong identity, and is another one all the same
+        // when both serials are known and differ (#626).
+        std::string stickSerial;
         // Called on the waiting thread when the reads have not let go after
         // `waitingShownAfter`: the task says it is waiting, and for what
         // (ReadingFor, empty when nobody said). Again when that changes.
@@ -271,7 +275,9 @@ public:
     // verified it as one that went away (its hardware or filesystem
     // identity): the prefetch reruns kept for the place are run;
     // otherwise they are dropped, as they were for the stick that went.
-    void stickBack(const std::string &mountPoint, const std::string &strongId, bool returning);
+    // `serial`: its USB serial, empty when not known (WaitOptions::stickSerial).
+    void stickBack(const std::string &mountPoint, const std::string &strongId, bool returning,
+                   const std::string &serial = {});
     // The folder library at `mountPoint` was closed: as stickGone(), and
     // a task waiting to write it ends (LibraryClosed); nothing it kept
     // for the folder is run again.
@@ -310,6 +316,7 @@ private:
     {
         std::string root;
         std::string identity;
+        std::string serial;
         std::uint64_t thread = 0;
         bool gone = false;       // away right now
         bool notIt = false;      // what came back is not the stick that went

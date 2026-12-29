@@ -324,6 +324,7 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
     Writer entry;
     entry.root = stickRoot;
     entry.identity = options.stickIdentity;
+    entry.serial = options.stickSerial;
     entry.thread = thisThread();
     m_writers.emplace(id, std::move(entry));
     // Every read on the stick is told to stop, a prefetch owed a rerun. Told
@@ -581,7 +582,8 @@ void PrefetchRegistry::libraryClosed(const std::string &mountPoint)
     m_released.notify_all();
 }
 
-void PrefetchRegistry::stickBack(const std::string &mountPoint, const std::string &strongId, bool returning)
+void PrefetchRegistry::stickBack(const std::string &mountPoint, const std::string &strongId, bool returning,
+                                 const std::string &serial)
 {
     if (mountPoint.empty()) {
         return;
@@ -589,7 +591,8 @@ void PrefetchRegistry::stickBack(const std::string &mountPoint, const std::strin
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto &[id, writer] : m_writers) {
-            const bool itsOwn = !writer.identity.empty() && writer.identity == strongId;
+            const bool copy = !writer.serial.empty() && !serial.empty() && writer.serial != serial;
+            const bool itsOwn = !writer.identity.empty() && writer.identity == strongId && !copy;
             if (samePlace(writer.root, mountPoint)) {
                 // Its place: its own stick back, or another one there now,
                 // whether the task saw its own go or not.

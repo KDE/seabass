@@ -1802,6 +1802,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     // one comes back to its place (#229).
     const std::string stickIdentity =
         (m_stickIdentity.isEmpty() ? m_registry->strongStickIdentityAt(stickRoot()) : m_stickIdentity).toStdString();
+    const std::string stickSerial = m_stickSerial;
 
     // Where the save measures the stick's writing (stick_write_costs.hpp).
     const std::string speedRoot = stickRoot().toStdString();
@@ -1867,6 +1868,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            waitedForStick,
                                            waitOver,
                                            stickIdentity,
+                                           stickSerial,
                                            heldBefore,
                                            speedRoot,
                                            speedLabel,
@@ -1968,6 +1970,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             application::PrefetchRegistry::WaitOptions wait;
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
+            wait.stickSerial = stickSerial;
             wait.onWaiting = [status, stickName](const std::string &what) {
                 save_activity::stage(QStringLiteral("waiting: for the background reads of the stick to finish"));
                 status("Waiting for " + (what.empty() ? QStringLiteral("Seabass") : QString::fromStdString(what))

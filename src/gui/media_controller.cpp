@@ -1371,7 +1371,8 @@ void MediaController::applyDetected(Detected found, bool answersTheDrives)
             // Not one that went: a task that waited for the stick at this
             // place does not write to this one (#229).
             StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), QString(),
-                                                      QString::fromStdString(identity.strongId()));
+                                                      QString::fromStdString(identity.strongId()),
+                                                      QString::fromStdString(identity.hardwareSerial));
             continue;
         }
         m_awaitedIdentities.erase(std::remove_if(m_awaitedIdentities.begin(), m_awaitedIdentities.end(),
@@ -1382,7 +1383,8 @@ void MediaController::applyDetected(Detected found, bool answersTheDrives)
         // Before stickReturned: a save waiting for this stick has carried
         // on by the time the edit session hears it is back.
         StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPointFor(identity)), strength,
-                                                  QString::fromStdString(identity.strongId()));
+                                                  QString::fromStdString(identity.strongId()),
+                                                  QString::fromStdString(identity.hardwareSerial));
         emit stickReturned(QString::fromStdString(awaited->libraryId()), strength, qtPathFromUtf8(mountPointFor(identity)));
     }
     for (const std::string &mountPoint : anonymousArrived) {

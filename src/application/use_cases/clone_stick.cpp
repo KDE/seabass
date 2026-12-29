@@ -58,6 +58,7 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.targetRoot = options.targetRoot;
     restore.exact = options.exact;
     restore.targetIdentity = options.targetIdentity;
+    restore.targetSerial = options.targetSerial;
     restore.onFlushFailed = options.onFlushFailed;
     restore.onFirstWrite = options.onFirstWrite;
     restore.onPulledWhileWriting = options.onPulledWhileWriting;

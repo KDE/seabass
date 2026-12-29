@@ -59,6 +59,7 @@ struct CloneStickOptions
     std::function<std::string()> targetRefusal;
     // Of the target; see RestoreOptions.
     std::string targetIdentity;
+    std::string targetSerial;
     CancellationToken cancel = CancellationToken::none();
     std::function<void(const CloneProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;

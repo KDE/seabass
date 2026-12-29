@@ -589,6 +589,7 @@ void CloneStickController::start(bool exact)
     };
     options.targetRefusal = [targetRefusalNow] { return targetRefusalNow().toStdString(); };
     options.targetIdentity = m_targetIdAtRead.toStdString();
+    options.targetSerial = m_target.hardwareSerial;
     const QString sourceLabel = m_sourceLabel;
     const QString sourceRoot = m_sourceRoot;
     const QString rekordboxPath = m_sourceRekordboxPath;

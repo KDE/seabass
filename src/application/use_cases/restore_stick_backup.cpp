@@ -2655,6 +2655,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     PrefetchRegistry::WaitOptions wait;
     wait.cancel = options.cancel;
     wait.stickIdentity = options.targetIdentity;
+    wait.stickSerial = options.targetSerial;
     const std::string targetRoot = infrastructure::paths::normalStickRoot(seabass::pathToUtf8(options.targetRoot));
     // The target's catalogs before the wait: the restore was asked for
     // the stick as it was, not as something else left it while it was

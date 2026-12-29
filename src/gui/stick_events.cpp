@@ -21,12 +21,14 @@ void StickEvents::announceStickGone(const QString &mountPoint)
     emit stickGone(mountPoint);
 }
 
-void StickEvents::announceStickBack(const QString &mountPoint, const QString &identityStrength, const QString &strongId)
+void StickEvents::announceStickBack(const QString &mountPoint, const QString &identityStrength, const QString &strongId,
+                                    const QString &serial)
 {
     const bool returning = identityStrength == QLatin1String("hardware")
                            || identityStrength == QLatin1String("filesystem")
                            || identityStrength == QLatin1String("folder");
-    application::PrefetchRegistry::instance().stickBack(mountPoint.toStdString(), strongId.toStdString(), returning);
+    application::PrefetchRegistry::instance().stickBack(mountPoint.toStdString(), strongId.toStdString(), returning,
+                                                        serial.toStdString());
     emit stickBack(mountPoint, identityStrength, strongId);
 }
 

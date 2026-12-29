@@ -32,8 +32,10 @@ public:
     // ("hardware", "filesystem", "weak"; empty for a stick nobody was
     // waiting for). A task that waited for its stick carries on only when
     // this is that very stick, at the same place (PrefetchRegistry::
-    // stickBack).
-    void announceStickBack(const QString &mountPoint, const QString &identityStrength, const QString &strongId);
+    // stickBack), its USB serial `serial` too where it has one: an exact
+    // copy has the same strong identity (#626).
+    void announceStickBack(const QString &mountPoint, const QString &identityStrength, const QString &strongId,
+                           const QString &serial = {});
     // The folder library at `mountPoint` was closed: a task waiting to
     // write it ends.
     void announceLibraryClosed(const QString &mountPoint);
