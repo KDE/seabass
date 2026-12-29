@@ -12,6 +12,7 @@
 
 #include <QDate>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
@@ -1522,6 +1523,54 @@ int main(int argc, char **argv)
         require(intro.find("could not read which tracks you deleted") != std::string::npos, "and the page says it: " + intro);
     }
     std::cout << "case 22 (a damaged companion replaced by another save: no new track is ticked, and why) OK\n";
+
+    // 23. 300 of the fixture's own tracks in one save (#564), out of
+    //     export.pdb, OneLibrary and Engine: no other row goes. How long it
+    //     took, and what it made of export.pdb, is printed for whoever
+    //     reads this.
+    {
+        const Stick stick = freshStick(fixture, "many");
+        QStringList files;
+        for (const auto &[id, path] : PdbRowWriter(stick.pdbFile).trackFilePaths()) {
+            if (!path.empty()) {
+                files << QString::fromStdString(pathToUtf8(stick.at.root / pathFromUtf8(path.substr(path.front() == '/' ? 1 : 0))));
+            }
+        }
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        std::set<QString> ids;
+        std::size_t playlists = 0;
+        std::size_t rowsGoing = 0;
+        for (const TrackDeletePlan &plan : planTrackDeletes(stick.at.pioneerPath(), stick.at.enginePath(), files)) {
+            if (changes.size() == 300) {
+                break;
+            }
+            const bool planted = std::find(stick.files.begin(), stick.files.end(), plan.entry.filePath) != stick.files.end();
+            if (!planted && trackDeleteReason(plan).isEmpty()
+                && plan.having.contains(QStringLiteral("rekordbox")) && plan.having.contains(QStringLiteral("onelibrary"))) {
+                const auto change = deleteOne(stick, plan);
+                if (ids.insert(change->id()).second) {
+                    changes.push_back(change);
+                    playlists += plan.playlists.size();
+                    rowsGoing += static_cast<std::size_t>(
+                        std::count_if(plan.entry.rows.begin(), plan.entry.rows.end(),
+                                      [](const domain::Track &row) { return row.format == "rekordbox"; }));
+                }
+            }
+        }
+        require(changes.size() == 300, "300: that many tracks are in both of the player's libraries, not " + std::to_string(changes.size()));
+        const std::size_t rowsBefore = PdbRowWriter(stick.pdbFile).trackFilePaths().size();
+        const auto bytesBefore = fs::file_size(pathFromUtf8(stick.pdbFile));
+        QElapsedTimer clock;
+        clock.start();
+        const SaveLoopResult result = save(stick, changes);
+        const qint64 took = clock.elapsed();
+        requireLanded(result, "300");
+        std::cout << "case 23: 300 of " << rowsBefore << " tracks, with " << playlists << " playlist memberships, deleted at Save in " << took
+                  << " ms; export.pdb " << bytesBefore << " bytes, now " << fs::file_size(pathFromUtf8(stick.pdbFile)) << std::endl;
+        require(PdbRowWriter(stick.pdbFile).trackFilePaths().size() == rowsBefore - rowsGoing, "300: that many rows are gone from export.pdb");
+        requirePlaylist(stick, Beta, {3, 1, 0}, "300: a playlist of others");
+    }
+    std::cout << "case 23 (300 tracks in one save) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;
