@@ -3294,5 +3294,84 @@ int main()
         std::cout << "case 50 (cues that may be newer than their library are asked about) OK\n";
     }
 
+    // ---- case 51: two files on one stick that are one recording ---------
+    // The same file name and length under other tags, as in rekordbox and in
+    // Engine. What they differ in is no question of which is newer (#658).
+    {
+        const auto copy = [&](const std::string &folder, const std::string &title, int rating, std::vector<CuePoint> cues) {
+            Track one = sampleTrack(stick, "Contents/" + folder + "/zweimal.mp3", title);
+            one.rating = rating;
+            one.cues = std::move(cues);
+            one.playlists = {{folder, 1}};
+            return one;
+        };
+        struct Ran
+        {
+            seabass::domain::MetadataBackupPlan plan;
+            seabass::infrastructure::local::MetadataBackupSummary summary;
+        };
+        // As the page does it: planned, all of it ticked, stored.
+        const auto backUp = [&](MetadataStore &metadata, const std::vector<Track> &tracks, std::int64_t at, const std::string &id) {
+            auto source = sourceFor(stick, "RV2", at);
+            source.strongId = id;
+            source.wholeStick = tracks;
+            std::vector<std::string> rows;
+            for (const std::int64_t row : metadata.rowIdsFor(tracks, source)) {
+                rows.push_back(row == 0 ? std::string() : std::to_string(row));
+            }
+            Ran ran;
+            ran.plan = seabass::domain::planMetadataBackup(tracks, metadata.readAll(), at, metadata.knownOriginsFor(id), rows);
+            std::vector<Track> ticked;
+            for (const auto &proposal : ran.plan.proposals) {
+                ticked.push_back(proposal.stickTrack);
+                source.replacesAsShown.push_back(proposal.replaced);
+            }
+            ran.summary = store(metadata, ticked, source);
+            return ran;
+        };
+
+        // Both new: the first one's rating stays, the second's cue comes in.
+        MetadataStore metadata(root / "copies" / "metadata.db");
+        const Track first = copy("Eins", "Zweimal", 4, {hotCue(1, 1000.0)});
+        Track second = copy("Zwei", "Doppelt", 2, {hotCue(1, 1000.0), hotCue(2, 9000.0)});
+        Ran ran = backUp(metadata, {first, second}, CatalogMid, "A");
+        assert(ran.plan.proposals.size() == 2 && metadata.trackCount() == 1 && "precondition: two new files, one row");
+        assert(ran.summary.leftAlone.empty() && "nothing changed since the list was read");
+        assert(metadata.readAll().at(0).rating == 4 && metadata.readAll().at(0).cues.size() == 2);
+
+        // Again, with nothing changed: nothing to back up, nothing asked.
+        ran = backUp(metadata, {first, second}, CatalogMid, "A");
+        assert(ran.plan.proposals.empty() && ran.summary.leftAlone.empty());
+
+        // Something else of the second is new: taken, and the rating stays.
+        second.playCount = 7;
+        ran = backUp(metadata, {first, second}, CatalogMid, "A");
+        assert(ran.plan.proposals.size() == 1 && ran.plan.proposals[0].playCountOffered && !ran.plan.proposals[0].ratingOffered
+               && !ran.plan.proposals[0].replaced.orderUnknown);
+        assert(ran.summary.leftAlone.empty() && metadata.readAll().at(0).rating == 4 && metadata.readAll().at(0).playCount == 7);
+
+        // Rated anew on a stick of a later date: taken, unasked.
+        MetadataStore later(root / "copies-later" / "metadata.db");
+        Track rated = copy("Eins", "Zweimal", 4, {hotCue(1, 1000.0)});
+        const Track beside = copy("Zwei", "Doppelt", 2, {hotCue(1, 1000.0)});
+        backUp(later, {rated, beside}, CatalogMid, "A");
+        rated.rating = 5;
+        ran = backUp(later, {rated, beside}, CatalogNew, "A");
+        assert(ran.plan.proposals.size() == 1 && !ran.plan.proposals[0].replaced.conflict && ran.summary.leftAlone.empty());
+        assert(later.readAll().at(0).rating == 5);
+
+        // Another stick of the same date is still a question, and what its
+        // row did not say is still left alone.
+        const Track theirs = copy("Eins", "Zweimal", 1, {hotCue(1, 1000.0)});
+        auto unsaid = sourceFor(stick, "OTHER", CatalogNew);
+        unsaid.strongId = "B";
+        unsaid.replacesAsShown = {seabass::domain::ReplacedValues{}};
+        assert(store(later, {theirs}, unsaid).leftAlone.size() == 1 && later.readAll().at(0).rating == 5);
+        ran = backUp(later, {theirs}, CatalogNew, "B");
+        assert(ran.plan.proposals.size() == 1 && ran.plan.proposals[0].ratingOffered && ran.plan.proposals[0].replaced.orderUnknown);
+        assert(ran.summary.leftAlone.empty() && later.readAll().at(0).rating == 1 && "agreed to");
+        std::cout << "case 51 (copies on one stick that differ are not asked about) OK\n";
+    }
+
     return 0;
 }

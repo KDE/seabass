@@ -1401,6 +1401,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         countOneMore(batchCountByFallbackKey);
     }
 
+    std::set<std::int64_t> writtenNow;
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         if (cancel.cancelled()) {
             summary.cancelled = true;
@@ -1484,11 +1485,14 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // Where the dates do not tell which is newer, only what the person
         // was shown is replaced; without that the store keeps its own.
         const bool shown = exists && i < source.replacesAsShown.size();
+        // What another copy of the song on this stick brought stays, in this
+        // run or as the plan found it: no question of which is newer.
+        const bool asks = shown && !writtenNow.contains(id) && !source.replacesAsShown[i].amongCopies;
         bool unsure = false;
         const auto takesAsOf = [&](std::int64_t incomingAt, std::int64_t storedFieldAt, const auto &rule) {
             const domain::Weighed weighed = domain::weigh(incomingAt, storedFieldAt, rule);
-            unsure = unsure || (weighed.unsure && shown);
-            return weighed.takes && (!weighed.unsure || shown);
+            unsure = unsure || (weighed.unsure && asks);
+            return weighed.takes && (!weighed.unsure || asks);
         };
         const auto takes = [&](std::int64_t storedFieldAt, const auto &rule) { return takesAsOf(stickAt, storedFieldAt, rule); };
         // The same look at the analysis files as the page's plan takes.
@@ -1896,6 +1900,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         }
 
         summary.rowIds[i] = id;
+        writtenNow.insert(id);
 
         if (exists) {
             // Mutually exclusive, so the four counts add up to the

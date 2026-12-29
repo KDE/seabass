@@ -234,6 +234,11 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         }
     }
 
+    std::unordered_map<const Track *, std::vector<const Track *>> copiesOf;
+    for (const auto &[copy, stored] : storedFor) {
+        copiesOf[stored].push_back(copy);
+    }
+
     for (const Track &stick : stickTracks) {
         plan.tracksSeen++;
         if (!hasStorableIdentity(stick)) {
@@ -295,21 +300,36 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
         bool unsure = false;
-        const auto offersAsOf = [&](std::int64_t stickAt, std::int64_t storedFieldAt, const auto &rule) {
+        bool amongCopies = false;
+        // Two copies on one stick that differ are no question of which is
+        // newer (#658): where `isStored` finds the backup's value on another
+        // one, it stays, or every backup would ask again.
+        const auto offersAsOf = [&](std::int64_t stickAt, std::int64_t storedFieldAt, const auto &rule, const auto &isStored) {
             const Weighed weighed = weigh(stickAt, storedFieldAt, rule);
+            const std::vector<const Track *> &copies = copiesOf[stored];
+            if (weighed.unsure && std::any_of(copies.begin(), copies.end(), [&](const Track *other) {
+                    return other != &stick && isStored(*other);
+                })) {
+                amongCopies = true;
+                return false;
+            }
             unsure = unsure || weighed.unsure;
             return weighed.takes;
         };
-        const auto offers = [&](std::int64_t storedFieldAt, const auto &rule) {
-            return offersAsOf(stickModifiedAt, storedFieldAt, rule);
+        const auto offers = [&](std::int64_t storedFieldAt, const auto &rule, const auto &isStored) {
+            return offersAsOf(stickModifiedAt, storedFieldAt, rule, isStored);
         };
         const std::int64_t stickCuesAt =
             cuesChangedAt(stick, stickCues, storedCues, stickModifiedAt, storedAt.cues, toleranceMs, cuesMayBeLater);
         proposal.cuesOffered = offersAsOf(stickCuesAt, storedAt.cues, [&](std::int64_t now, std::int64_t then) {
             return backupTakesCues(stick, stickCues, storedCues, now, then, toleranceMs);
+        }, [&](const Track &other) {
+            return cueSetsEqual(storedCues, splitCues(other, storedCues, stored->engineCues).cues, toleranceMs);
         });
         proposal.engineCuesOffered = offers(storedAt.engineCues, [&](std::int64_t now, std::int64_t then) {
             return backupTakesEngineCues(stick, split.engine, stored->engineCues, now, then, toleranceMs);
+        }, [&](const Track &other) {
+            return cueSetsEqual(stored->engineCues, splitCues(other, storedCues, stored->engineCues).engine, toleranceMs);
         });
         if (stick.cuesDamaged && !proposal.cuesOffered) {
             (storedCues.empty() ? plan.cuesNotStored : plan.cuesKept).push_back(stick);
@@ -326,14 +346,14 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.ratingConflict = stick.rating && stored->rating && *stick.rating != *stored->rating;
         proposal.ratingOffered = offers(storedAt.rating, [&](std::int64_t now, std::int64_t then) {
             return takeIncomingRating(stick.rating, stored->rating, now, then);
-        });
+        }, [&](const Track &other) { return other.rating == stored->rating; });
 
         // ---- comment ----
         proposal.commentConflict =
             !stick.comment.empty() && !stored->comment.empty() && stick.comment != stored->comment;
         proposal.commentOffered = offers(storedAt.comment, [&](std::int64_t now, std::int64_t then) {
             return takeIncomingComment(stick.comment, stored->comment, now, then);
-        });
+        }, [&](const Track &other) { return other.comment == stored->comment; });
 
         // ---- genre ----
         // None backed up and one backed up as none are both a blank to fill.
@@ -343,6 +363,9 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                 && !(sameGenre ? sameGenre(*genre, storedGenre) : *genre == storedGenre);
             proposal.genreOffered = offers(storedAt.genre, [&](std::int64_t now, std::int64_t then) {
                 return takeIncomingGenre(*genre, storedGenre, now, then, sameGenre);
+            }, [&](const Track &other) {
+                const std::string its = genreForBackup(other).value_or(std::string());
+                return sameGenre ? sameGenre(its, storedGenre) : its == storedGenre;
             });
         }
 
@@ -360,6 +383,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                               .genre = proposal.genreOffered,
                                               .unsure = unsure},
                                              origins, sameGenre);
+        proposal.replaced.amongCopies = amongCopies;
 
         // ---- playlist membership ----
         // Compared as a set of names, which is what store() writes and

@@ -73,6 +73,9 @@ struct ReplacedValues
     bool conflict = false;
     // Which of the two is newer is not known (#658). A conflict as well.
     bool orderUnknown = false;
+    // Of a backup: another copy of the song on this stick has what the backup
+    // has, so what this one differs in was no question. store() keeps it.
+    bool amongCopies = false;
     // Each cue, name, rating and comment of these by itself, to compare what
     // goes with what was said would go. Filled for a backup.
     std::set<std::string> each;
