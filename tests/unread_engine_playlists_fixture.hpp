@@ -32,7 +32,7 @@ public:
         const std::int64_t pageSize = number("PRAGMA page_size");
         const std::int64_t page = number("SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'PlaylistEntity'");
         require(pageSize > 0 && page > 1, "PlaylistEntity has a page of its own");
-        require(number("SELECT count(nextEntityId) FROM PlaylistEntity") > 0, "and songs in it");
+        require(number("SELECT count(nextEntityId) FROM PlaylistEntity NOT INDEXED") > 0, "and songs in it");
         m_at = (page - 1) * pageSize;
         m_whole.resize(static_cast<std::size_t>(pageSize));
         std::fstream db(pathFromUtf8(m_file), std::ios::in | std::ios::out | std::ios::binary);
@@ -43,7 +43,7 @@ public:
         db.write(damaged.data(), static_cast<std::streamsize>(damaged.size()));
         db.close();
         require(!db.fail(), "the page is written");
-        require(number("SELECT count(nextEntityId) FROM PlaylistEntity") < 0, "the songs do not read any more");
+        require(number("SELECT count(nextEntityId) FROM PlaylistEntity NOT INDEXED") < 0, "the songs do not read any more");
         require(number("SELECT count(title) FROM Playlist") > 0, "the playlists do");
         require(number("SELECT count(title) FROM Track") > 0, "and so do the tracks");
     }
@@ -54,7 +54,7 @@ public:
         db.seekp(m_at);
         db.write(m_whole.data(), static_cast<std::streamsize>(m_whole.size()));
         db.close();
-        require(!db.fail() && number("SELECT count(nextEntityId) FROM PlaylistEntity") > 0, "the page is put back");
+        require(!db.fail() && number("SELECT count(nextEntityId) FROM PlaylistEntity NOT INDEXED") > 0, "the page is put back");
     }
 
 private:
