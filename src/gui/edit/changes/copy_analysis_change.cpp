@@ -1588,8 +1588,19 @@ ChangeOutcome EngineAnalysisChange::apply(SaveContext &ctx)
                                    .arg(subject(), QString::fromStdString(result.reason)));
         } else if (result.outcome == Outcome::CannotKeep) {
             ctx.addSummaryNote(QStringLiteral("%1 was left alone, because the analysis it has could not be put back "
-                                              "later: %2. Check the stick in Library Health, then try again.")
-                                   .arg(subject(), QString::fromStdString(result.reason)));
+                                              "later: %2. %3")
+                                   .arg(subject(), QString::fromStdString(result.reason),
+                                        QString::fromStdString(application::cannotKeepAdvice(result.obstacle))));
+        } else if (done && result.notKept == application::LetPlayerAnalyseResult::NotKept::SeabassGrid) {
+            ctx.addSummaryNote(QStringLiteral("%1 is left for the player to analyse. Its beat grid was one Seabass wrote, "
+                                              "so it is not kept. To have it back, copy it from rekordbox again, or use "
+                                              "Analyse Again where Seabass analysed the track itself.")
+                                   .arg(subject()));
+        } else if (done && result.notKept == application::LetPlayerAnalyseResult::NotKept::UnreadableData) {
+            ctx.addSummaryNote(QStringLiteral("%1 is left for the player to analyse. Its beat grid could not be read, so "
+                                              "it is not kept; the analysis kept before stays, and can be put back until "
+                                              "the player has analysed the track.")
+                                   .arg(subject()));
         }
     }
     const std::string what = m_kind == Kind::Restore ? "restored Engine's analysis of" : "marked for the player's analysis";

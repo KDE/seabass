@@ -777,8 +777,9 @@ Page {
                                 && !editHost.blockedByOtherPage
                             ToolTip.visible: hovered
                             ToolTip.text: "Stage marking every ticked track the player has analysed so that it "
-                                + "analyses it anew when it is next loaded; Save writes it. The analysis there now is "
-                                + "kept on the stick first"
+                                + "analyses it anew when it is next loaded; Save writes it. The player's own "
+                                + "analysis is kept on the stick first and can be put back until the player has analysed "
+                                + "them"
                             onClicked: root.controller.stageLetPlayerAnalyse()
                         }
                     }
@@ -792,18 +793,16 @@ Page {
                     Layout.maximumWidth: implicitWidth
                     leftPadding: 0
                     visible: root.usable && root.controller.editedTickedCount > 0
-                    text: root.controller.editedTickedCount === 1
-                        ? "Also Analyse Again One Track with a Locked (Hand-Edited) Beat Grid"
-                        : "Also Analyse Again " + root.controller.editedTickedCount
-                          + " Tracks with Locked (Hand-Edited) Beat Grids"
+                    text: root.controller.includeEditedText
                     checked: root.controller.includeEditedGrids
                     enabled: root.ticksEnabled
                     ToolTip.visible: includeEditedHover.hovered
                     ToolTip.delay: 400
                     ToolTip.text: root.staged ? "Unstage to change what the player analyses again"
                         : "Let the Player Analyse Again also takes tracks whose beat grid the DJ locked or moved on the "
-                          + "player. Their analysis is kept on the stick first and can be put back until the player has "
-                          + "analysed them. Off, they stay as they are"
+                          + "player, or cannot be read. What was analysed or moved on the player is kept on the stick "
+                          + "first and can be put back until the player has analysed them; a beat grid Seabass wrote is "
+                          + "not kept. Off, they stay as they are"
                     onToggled: {
                         root.controller.includeEditedGrids = checked;
                         checked = Qt.binding(() => root.controller.includeEditedGrids);

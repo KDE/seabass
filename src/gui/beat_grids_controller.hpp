@@ -237,9 +237,10 @@ struct BeatGridTrackState
 
     bool wouldWrite() const;
     // Let the Player Analyse Again has something to do on the row, and
-    // whether that is over a grid locked or moved on the player.
+    // whether that is over a grid locked or moved on the player, or one
+    // that cannot be read to tell.
     bool canLetPlayerAnalyse() const;
-    bool letPlayerAnalyseNeedsAnswer() const { return canLetPlayerAnalyse() && letPlayer.gridSetOnPlayer(); }
+    bool letPlayerAnalyseNeedsAnswer() const { return canLetPlayerAnalyse() && letPlayer.needsAnswer(); }
     bool canRestore() const;
     // Kept, and the restore leaves it only for the cue points set on
     // today's grid (#453): the row's "Restore the grid anyway" can take it.
@@ -343,10 +344,13 @@ class BeatGridsController : public QObject
     Q_PROPERTY(bool canRestore READ canRestore NOTIFY summaryChanged)
     Q_PROPERTY(bool canLetPlayerAnalyse READ canLetPlayerAnalyse NOTIFY summaryChanged)
     // Of the ticked tracks, those the player can be asked to analyse again
-    // whose beat grid is locked or was moved on the player (#633): left out
+    // whose beat grid is locked, was moved on the player or cannot be read
+    // to tell (#633): left out
     // unless includeEditedGrids, which is the answer for exactly the tracks
     // counted when it was given. Other ones ticked, it is asked anew.
     Q_PROPERTY(int editedTickedCount READ editedTickedCount NOTIFY summaryChanged)
+    // The words of the box that includes them, with their number.
+    Q_PROPERTY(QString includeEditedText READ includeEditedText NOTIFY summaryChanged)
     Q_PROPERTY(bool includeEditedGrids READ includeEditedGrids WRITE setIncludeEditedGrids NOTIFY summaryChanged)
     // rekordbox tracks of the list shown with no Engine row, and the
     // sentence that says so ("" for none), with a link ("sync") to Sync
@@ -433,6 +437,7 @@ public:
     bool canRestore() const;
     bool canLetPlayerAnalyse() const;
     int editedTickedCount() const { return static_cast<int>(m_summary.edited.size()); }
+    QString includeEditedText() const;
     bool includeEditedGrids() const { return !m_summary.edited.isEmpty() && m_includedEdited == m_summary.edited; }
     void setIncludeEditedGrids(bool on);
     int notInEngineShown() const { return m_notInEngineShown; }
@@ -697,7 +702,13 @@ private:
         // need includeEditedGrids, and those whose analysis cannot be kept.
         int analysed = 0;
         QSet<QString> edited;
-        int cannotKeepFirst = 0;
+        // Of `edited`: beat data that cannot be read (and no lock), and what
+        // is not kept (LetPlayerAnalyseResult::NotKept).
+        int editedUnreadable = 0;
+        int seabassGridNotKept = 0;
+        int unreadableNotKept = 0;
+        // By what stands in the way, with the first one's reason.
+        std::map<application::LetPlayerAnalyseResult::Obstacle, std::pair<int, QString>> cannotKeepFirst;
         QString engineAnalysisText;
         QVariantList groups;
         QString text;

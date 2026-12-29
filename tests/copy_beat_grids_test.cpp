@@ -217,9 +217,11 @@ public:
             if (options.includeEditedGrids) {
                 result.outcome = LetPlayerAnalyseResult::Outcome::Marked;
                 result.reason.clear();
+                result.notKept = LetPlayerAnalyseResult::NotKept::SeabassGrid;
             }
         } else if (result.outcome == LetPlayerAnalyseResult::Outcome::CannotKeep) {
             result.reason = "not kept";
+            result.obstacle = LetPlayerAnalyseResult::Obstacle::NewerSeabass;
         }
         return result;
     }
@@ -832,7 +834,8 @@ int main()
                   && marked.total() == 8,
               "every mark outcome in its bucket");
         check(marked.refusals.size() == 2 && marked.refusals[0].item.engineTrackId == "4"
-                  && marked.refusals[0].message == "locked" && marked.refusals[1].message == "not kept",
+                  && marked.refusals[0].message == "locked" && marked.refusals[1].message.starts_with("not kept. ")
+                  && marked.refusals[1].message.find("newer Seabass") != std::string::npos,
               "the rows left alone, each with its reason (#633)");
         check(writer.markCalls["2"].ownGridFingerprint == "grid of 2" && !writer.markCalls["1"].ownGridFingerprint
                   && !writer.markCalls["4"].includeEditedGrids,
@@ -843,6 +846,7 @@ int main()
         include.previewOnly = true;
         const LetPlayerAnalyseCounts included = letPlayerAnalyseAgain(plan, writer, ledger, include);
         check(included.wouldMark == 3 && included.editedIncluded == 1 && included.gridSetOnPlayer == 0
+                  && included.seabassGridNotKept == 1 && included.unreadableNotKept == 0
                   && included.total() == 8 && included.ledgerKeysToDrop.empty(),
               "asked for, the locked grid is marked too, and counted");
         std::cout << "case 10 (restore and let the player analyse, counted) done\n";

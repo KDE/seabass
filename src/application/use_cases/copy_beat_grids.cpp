@@ -583,6 +583,23 @@ EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, 
     return counts;
 }
 
+std::string cannotKeepAdvice(LetPlayerAnalyseResult::Obstacle obstacle)
+{
+    using Obstacle = LetPlayerAnalyseResult::Obstacle;
+    switch (obstacle) {
+    case Obstacle::NewerSeabass:
+        return "Use that newer Seabass for this stick, or update this one.";
+    case Obstacle::FileElsewhere:
+        return "Export the track to this stick, then try again.";
+    case Obstacle::GridDoesNotFit:
+        return "Have the player analyse it from the player itself.";
+    case Obstacle::Stick:
+    case Obstacle::None:
+        break;
+    }
+    return "Check the stick in Library Health, then try again.";
+}
+
 LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, AnalysisWriter &writer,
                                              const std::map<std::string, std::string> &ledger,
                                              const LetPlayerAnalyseOptions &options, const CancellationToken &cancel,
@@ -608,7 +625,9 @@ LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, Analy
             const LetPlayerAnalyseResult r = writer.letPlayerAnalyseAgain(item.engineTrackId, item.ledgerKey, mark);
             switch (r.outcome) {
             case Outcome::Marked:
-                counts.editedIncluded += r.gridSetOnPlayer() ? 1 : 0;
+                counts.editedIncluded += r.needsAnswer() ? 1 : 0;
+                counts.seabassGridNotKept += r.notKept == LetPlayerAnalyseResult::NotKept::SeabassGrid ? 1 : 0;
+                counts.unreadableNotKept += r.notKept == LetPlayerAnalyseResult::NotKept::UnreadableData ? 1 : 0;
                 ++(previewOnly ? counts.wouldMark : counts.marked);
                 if (!previewOnly && !item.ledgerKey.empty()) {
                     counts.ledgerKeysToDrop.push_back(item.ledgerKey);
@@ -623,7 +642,7 @@ LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, Analy
                 break;
             case Outcome::CannotKeep:
                 ++counts.cannotKeep;
-                counts.refusals.push_back({item, r.reason});
+                counts.refusals.push_back({item, r.reason + ". " + cannotKeepAdvice(r.obstacle)});
                 break;
             case Outcome::UnsupportedSchema:
                 ++counts.unsupportedLibrary;

@@ -324,11 +324,12 @@ void printUsage()
     Console::info("                      left alone unless --overwrite-engine-edits is given;");
     Console::info("                      one the player analysed again since is always left alone.");
     Console::info("  --let-player-analyse  copy-beatgrids: mark the analysed tracks for the");
-    Console::info("                      player to analyse again, and copy nothing. The analysis");
-    Console::info("                      they have is kept on the stick first, so it can be put");
-    Console::info("                      back until the player has analysed them. A track whose");
-    Console::info("                      beat grid is locked or was moved on the player is left");
-    Console::info("                      alone unless --overwrite-engine-edits is given.");
+    Console::info("                      player to analyse again, and copy nothing. The player's");
+    Console::info("                      own analysis is kept on the stick first, so it can be");
+    Console::info("                      put back until the player has analysed them. A track");
+    Console::info("                      whose beat grid is locked, was moved on the player or");
+    Console::info("                      cannot be read is left alone unless");
+    Console::info("                      --overwrite-engine-edits is given.");
     Console::info("  --verbose           Print extra detail (resolved paths, per-item");
     Console::info("                      diagnostics). Default output is already");
     Console::info("                      informational, not silent. This adds more on top.");
@@ -2976,30 +2977,43 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
             line(preview ? "would be marked for analysis:" : "marked for analysis:", preview ? m.wouldMark : m.marked,
                  true);
             line("not analysed:", m.notAnalysed);
-            line("left alone, beat grid locked or moved on the player:", m.gridSetOnPlayer);
+            line("left alone, beat grid locked, moved or unreadable:", m.gridSetOnPlayer);
             line("left alone, analysis cannot be kept first:", m.cannotKeep);
             line("Engine library too old:", m.unsupportedLibrary);
             line("failed:", m.failed);
             line("not reached:", m.notReached);
             line("total:", m.total(), true);
-            line("beat grid locked or moved on the player, included:", m.editedIncluded);
+            line("beat grid locked, moved or unreadable, included:", m.editedIncluded);
+            line("of these, beat grid Seabass wrote, not kept:", m.seabassGridNotKept);
+            line("of these, unreadable beat grid, not kept:", m.unreadableNotKept);
+            if (m.seabassGridNotKept > 0) {
+                Console::info("  A beat grid Seabass wrote is not kept, locked or not. To have it back, copy it from "
+                              "rekordbox again, or");
+                Console::info("  use Analyse Again where Seabass analysed the track itself.");
+            }
+            if (m.unreadableNotKept > 0) {
+                Console::info("  Beat data that cannot be read is not kept where an analysis was kept before: that one "
+                              "stays, and can be");
+                Console::info("  put back until the player has analysed the track.");
+            }
             if (m.gridSetOnPlayer > 0) {
                 Console::info("  A beat grid locked or moved on the player is the DJ's own work, so those tracks stay as "
-                              "they are.");
+                              "they are, and so");
+                Console::info("  do tracks whose beat grid cannot be read.");
                 Console::info("  To include them, give --overwrite-engine-edits as well.");
             }
             if (m.cannotKeep > 0) {
                 Console::info("  An analysis that cannot be kept on the stick first is not cleared, as it could not be "
                               "put back.");
-                Console::info("  Check the stick, then try again.");
+                Console::info("  What to do is said at each track above.");
             }
         }
     };
 
     Console::info("");
     Console::info(restore ? "Puts back the player's own analysis, kept on the stick when a copy replaced it."
-                          : "Marks the tracks the player has analysed for it to analyse again; the analysis they have "
-                            "is kept on the stick first.");
+                          : "Marks the tracks the player has analysed for it to analyse again; the player's own "
+                            "analysis is kept on the stick first.");
     local::StickKeptEngineAnalysisStore store(root);
     Counts preview;
     try {
@@ -3036,7 +3050,11 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
                              + std::to_string(toDo) + " track(s)"
                              + (!restore && preview.mark.editedIncluded > 0
                                     ? ", " + std::to_string(preview.mark.editedIncluded)
-                                          + " of them with a beat grid locked or moved on the player"
+                                          + " of them with a beat grid locked, moved or unreadable"
+                                          + (preview.mark.seabassGridNotKept > 0
+                                                 ? " (" + std::to_string(preview.mark.seabassGridNotKept)
+                                                       + " with one Seabass wrote, which is not kept)"
+                                                 : std::string())
                                     : std::string())
                              + "?")) {
         Console::info("skipped: no changes made.");

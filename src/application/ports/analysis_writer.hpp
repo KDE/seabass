@@ -303,8 +303,9 @@ struct LetPlayerAnalyseResult
         // The row is not analysed: nothing to do.
         NotAnalysed,
         UnsupportedSchema,
-        // The beat grid is locked or was moved on the player, and such rows
-        // were not asked for: left alone.
+        // The beat grid is locked or was moved on the player, or its data
+        // cannot be read to tell (needsAnswer()), and such rows were not
+        // asked for: left alone.
         GridSetOnPlayer,
         // The analysis the row has now could not be kept on the stick
         // first: left alone, `reason` says why.
@@ -318,9 +319,38 @@ struct LetPlayerAnalyseResult
     // on the player.
     bool gridLocked = false;
     bool gridMoved = false;
-    bool gridSetOnPlayer() const { return gridLocked || gridMoved; }
+    // The row says analysed, but its beat data cannot be read: whether the
+    // grid was moved is not known.
+    bool gridUnreadable = false;
+    // Only with includeEditedGrids.
+    bool needsAnswer() const { return gridLocked || gridMoved || gridUnreadable; }
     // The analysis the row had was kept for this. Never in a preview.
     bool keptEngineAnalysis = false;
+    // With needsAnswer(): what the row has now that is not kept, in a
+    // preview as in the write. The rest is.
+    enum class NotKept {
+        Nothing,
+        // The grid is one Seabass wrote, which a copy (or Analyse Again,
+        // where Seabass analysed the track) brings back: it takes no kept
+        // original's place, locked or not.
+        SeabassGrid,
+        // The beat data that cannot be read: an analysis kept before stays.
+        UnreadableData,
+    };
+    NotKept notKept = NotKept::Nothing;
+    // CannotKeep: what stands in the way, for what to do about it.
+    enum class Obstacle {
+        None,
+        // The stick could not be read or written.
+        Stick,
+        // What was kept before is in a newer Seabass's form.
+        NewerSeabass,
+        // The audio file is not on this stick (`reason` says where it is).
+        FileElsewhere,
+        // The grid moved on the player fits no analysis kept before.
+        GridDoesNotFit,
+    };
+    Obstacle obstacle = Obstacle::None;
     // What was kept of the row before could not be read and was cleared
     // (in a preview: would be), whatever the outcome: on a row whose flag
     // is down, the only thing done.

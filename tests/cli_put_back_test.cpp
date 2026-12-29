@@ -986,14 +986,14 @@ void letPlayerAnalyseLocked()
     const int marked = before - analysed("1 = 1");
     check(run.exitCode == 0 && marked > 0, "the other tracks are marked");
     check(analysed("id = 25") == 1, "the locked one is left alone");
-    check(run.said.find("left alone, beat grid locked or moved on the player: 1") != std::string::npos
+    check(run.said.find("left alone, beat grid locked, moved or unreadable: 1") != std::string::npos
               && run.said.find("its beat grid is locked on the player") != std::string::npos
               && run.said.find("give --overwrite-engine-edits") != std::string::npos,
           "counted, with why and what to do");
     check(kept() == marked, "every marked track's analysis is kept: " + std::to_string(kept()) + " of " + std::to_string(marked));
     const Run included = runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse", "--overwrite-engine-edits"});
     check(included.exitCode == 0 && analysed("id = 25") == 0, "asked for, it is marked too");
-    check(included.said.find("beat grid locked or moved on the player, included: 1") != std::string::npos, "and counted");
+    check(included.said.find("beat grid locked, moved or unreadable, included: 1") != std::string::npos, "and counted");
     check(kept() == marked + 1, "its analysis kept first");
 }
 

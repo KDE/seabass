@@ -1595,13 +1595,14 @@ TestCase {
         compare(box.checked, false, "off by default");
         compare(box.text, "Also Analyse Again 3 Tracks with Locked (Hand-Edited) Beat Grids");
         compare(label.text, "3 ticked tracks have a beat grid locked or moved on the player. Let the Player Analyse "
-                + "Again leaves them alone, unless you include them below.");
+                + "Again leaves them alone, unless you include them below. Their analysis is then kept on the stick "
+                + "first, and can be put back until the player has analysed them.");
         verify(waitForPolish(o.page.Window.window));
         compare(box.mapToItem(o.page, 0, 0).x, Theme.pageMargin, "on the page's left line");
         clickOn(box);
         compare(o.c.includeEditedGrids, true);
         compare(button.enabled, true);
-        verify(label.text.indexOf("the analysis there now is kept on the stick first") > 0, label.text);
+        verify(label.text.indexOf("Let the Player Analyse Again includes them.") > 0, label.text);
 
         // More locked tracks ticked: the answer was for three.
         clickPlaylistBox(o.page, "T73 Renamed");
@@ -1627,6 +1628,32 @@ TestCase {
         waitSettled(o.c, "worked out again");
         compare(o.c.restorableCount, 3, "and can be put back");
         compare(box.visible, false, "none left to include");
+    }
+
+    // #633: grids Seabass copied, locked on the player since. The page and
+    // the summary say they are not kept; what was kept at the copy stays.
+    function test_aLockedCopyOfRekordboxsGridIsSaidNotToBeKept() {
+        const stick = t73();
+        const o = openOn(stick);
+        const session = copyT73New(o);
+        // Every analysed row, of which T73 New's three are ticked.
+        compare(stickFixture.lockAnalysedEngineBeatGrids(stick), 5);
+        o.c.load(o.page.rekordboxPath, o.page.enginePath);
+        tryVerify(() => o.c.loaded && !o.c.loading, 120000, "the libraries are read again");
+        waitSettled(o.c);
+        compare(o.c.tickedCount, 3, "the ticks stay");
+        compare(o.c.editedTickedCount, 3);
+        const label = findChild(o.page, "engineAnalysisLabel");
+        verify(label.text.indexOf("3 of them have a beat grid Seabass wrote. That grid is not kept") > 0, label.text);
+        verify(label.text.indexOf("is then kept on the stick first") < 0, label.text);
+        clickOn(findChild(o.page, "includeEditedCheckBox"));
+        clickOn(findChild(o.page, "letPlayerAnalyseButton"));
+        compare(o.c.stagedCount, 3);
+        const saved = finished(session, () => session.save(), "marking");
+        compare(saved.error, "", JSON.stringify(saved));
+        compare(saved.written, 3);
+        compare(String(saved.notes).split("Its beat grid was one Seabass wrote").length, 4, "each named: " + saved.notes);
+        compare(stickFixture.keptEngineAnalyses(stick), 3, "the player's own from before the copy stay");
     }
 
     // #633: locked in a player between staging and saving. The save reads

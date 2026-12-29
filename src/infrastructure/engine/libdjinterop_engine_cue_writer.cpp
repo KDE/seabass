@@ -3016,18 +3016,55 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
         const std::string grid = gridFingerprint(*existing);
         result.gridMoved = options.ownGridFingerprint != grid && options.rekordboxGridFingerprint != grid;
     }
-    if (result.gridSetOnPlayer() && !options.includeEditedGrids) {
+    // A later player's form would look like this, with a moved grid in it.
+    result.gridUnreadable = flags.unreadable;
+    // What keepBeforeWrite() below leaves unkept of such a row, asked before
+    // it so that a preview says the same.
+    if (m_keptStore && result.needsAnswer() && !flags.analysedNothingStored) {
+        const application::KeptEngineAnalysisLookup found =
+            keepKey.empty() ? application::KeptEngineAnalysisLookup{} : m_keptStore->find(keepKey);
+        const bool valid = found.status == application::KeptEngineAnalysisLookup::Status::Found
+            && found.entry.trackFile == now.trackFile && found.entry.trackId == id
+            && found.entry.libraryUuid == now.libraryUuid;
+        using NotKept = LetPlayerAnalyseResult::NotKept;
+        if (flags.unreadable) {
+            result.notKept = valid ? NotKept::UnreadableData : NotKept::Nothing;
+        } else if (existing) {
+            const std::string grid = gridFingerprint(*existing);
+            const bool ledgersGrid = options.ownGridFingerprint == grid;
+            bool left = false;
+            if (!valid) {
+                left = ledgersGrid && sameGrid(existing->default_beat_grid, existing->adjusted_beat_grid);
+            } else if (found.entry.seabassAnalysis.empty() || analysisIsKnown(found.entry, now.columns)) {
+                const auto original = decoded<BeatDataBlob>(found.entry.original.beatData);
+                const bool originalHasIt = original && original->is_beatgrid_set == existing->is_beatgrid_set
+                    && sameGrid(original->adjusted_beat_grid, existing->adjusted_beat_grid);
+                left = !originalHasIt
+                    && (ledgersGrid || contains(found.entry.seabassGrids, grid)
+                        || rowIsSeabassOrKept(found.entry, now.columns));
+            }
+            result.notKept = left ? NotKept::SeabassGrid : NotKept::Nothing;
+        }
+    }
+    if (result.needsAnswer() && !options.includeEditedGrids) {
         result.outcome = Outcome::GridSetOnPlayer;
-        result.reason = result.gridLocked ? "its beat grid is locked on the player" : "its beat grid was moved on the player";
+        result.reason = result.gridLocked ? "its beat grid is locked on the player"
+            : result.gridMoved            ? "its beat grid was moved on the player"
+                                          : "its beat grid cannot be read, so it is not known whether it was moved on "
+                                            "the player";
         return result;
     }
-    const auto cannotKeep = [&](const std::string &why) {
+    using Obstacle = LetPlayerAnalyseResult::Obstacle;
+    const auto cannotKeep = [&](const std::pair<Obstacle, std::string> &why) {
         result.outcome = Outcome::CannotKeep;
-        result.reason = why;
+        result.obstacle = why.first;
+        result.reason = why.second;
         return result;
     };
     if (m_keptStore && keepKey.empty() && !flags.analysedNothingStored) {
-        return cannotKeep("its file is not on this stick, so there is nothing to keep its analysis by");
+        return cannotKeep({Obstacle::FileElsewhere,
+                           "its file is not on this stick but at " + audioFileOf(*track)
+                               + ", and an analysis is only kept for files on the stick"});
     }
     // As markForDeviceAnalysis() leaves the row; the overview file stays.
     const auto apply = [](EngineAnalysisColumns &after) {
@@ -3037,7 +3074,7 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
         after.beatData = {};
     };
     // Why the row's analysis is not kept, or nothing once it is.
-    const auto keepFirst = [&](bool previewOnly) -> std::optional<std::string> {
+    const auto keepFirst = [&](bool previewOnly) -> std::optional<std::pair<Obstacle, std::string>> {
         if (flags.analysedNothingStored) {
             return std::nullopt;
         }
@@ -3056,11 +3093,17 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
             case Keep::Refused:
                 break;
             }
-            return kept == Kept::Unread ? "what was kept of its analysis before cannot be read now"
-                : kept == Kept::Foreign ? "what was kept of its analysis before is in a form this Seabass does not read"
-                                        : "the beat grid moved on the player does not fit the analysis kept before";
+            if (kept == Kept::Unread) {
+                return std::pair{Obstacle::Stick, std::string("what was kept of its analysis before cannot be read now")};
+            }
+            if (kept == Kept::Foreign) {
+                return std::pair{Obstacle::NewerSeabass,
+                                 std::string("what was kept of its analysis before is in a form only a newer Seabass reads")};
+            }
+            return std::pair{Obstacle::GridDoesNotFit,
+                             std::string("the beat grid moved on the player does not fit the analysis kept before")};
         } catch (const std::exception &e) {
-            return std::string(e.what());
+            return std::pair{Obstacle::Stick, std::string(e.what())};
         }
     };
     if (options.previewOnly) {

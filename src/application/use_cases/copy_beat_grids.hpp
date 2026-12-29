@@ -437,10 +437,15 @@ struct LetPlayerAnalyseCounts
     int failed = 0;
     int notReached = 0;
     bool cancelled = false;
-    // Of marked and wouldMark, the rows whose grid is locked or was moved.
+    // Of marked and wouldMark, the rows that needed asking for
+    // (needsAnswer()), and of these the ones whose present grid is one
+    // Seabass wrote, or whose beat data cannot be read, and is not kept.
     int editedIncluded = 0;
+    int seabassGridNotKept = 0;
+    int unreadableNotKept = 0;
     std::vector<BeatGridCopyFailure> failures;
-    // The rows left alone, each with its reason.
+    // The rows left alone, each with its reason, and what to do about it
+    // where the analysis cannot be kept.
     std::vector<BeatGridCopyFailure> refusals;
     std::vector<std::string> ledgerKeysToDrop;
 
@@ -450,6 +455,10 @@ struct LetPlayerAnalyseCounts
             + notReached;
     }
 };
+// What to do about a row left alone because its analysis cannot be kept
+// first: a whole sentence, the same on the page and the command line.
+std::string cannotKeepAdvice(LetPlayerAnalyseResult::Obstacle obstacle);
+
 LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, AnalysisWriter &writer,
                                              const std::map<std::string, std::string> &ledger,
                                              const LetPlayerAnalyseOptions &options,
