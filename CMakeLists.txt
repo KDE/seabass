@@ -5982,6 +5982,16 @@ if(TARGET seabass_edit)
         set_tests_properties(health_other_accent_form_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # Analysis files in another folder than the track's path gives (#551).
+        add_executable(health_analysis_folder_test ${health_controller_sources} tests/health_analysis_folder_test.cpp)
+        target_include_directories(health_analysis_folder_test PRIVATE src tests)
+        target_link_libraries(health_analysis_folder_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test DjInterop SQLite::SQLite3)
+        add_test(NAME health_analysis_folder_test COMMAND health_analysis_folder_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(health_analysis_folder_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # A row whose path cannot be read is neither missing nor a row to
         # repair away, and no moved file is offered beside it.
         add_executable(health_unreadable_entry_test ${health_controller_sources} tests/health_unreadable_entry_test.cpp)
@@ -10606,7 +10616,7 @@ foreach(_seabass_test IN ITEMS
         async_request_exit_test backup_advisor_controller_test backup_restore_test
         cleanup_prune_stale_backups_test cover_cache_test cue_alignment_locked_test
         damaged_analysis_view_test damaged_audio_view_test drive_refresh_hung_test
-        edit_session_registry_test engine_update_role_test health_other_accent_form_test
+        edit_session_registry_test engine_update_role_test health_other_accent_form_test health_analysis_folder_test
         health_unchecked_file_test
         health_unreadable_entry_test
         latest_answer_test library_catalog_cache_test library_edit_lock_store_test

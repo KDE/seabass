@@ -1040,6 +1040,29 @@ Page {
             }
 
             HealthCheckCard {
+                objectName: "analysisFolderCard"
+                title: "Analysis in the wrong folder"
+                visible: root.rekordboxPath.length > 0
+                fixableCount: healthController.analysisFolderCount
+                foundCount: healthController.analysisFolderCount
+                actionEnabled: !healthController.stickReadOnly
+                actionDisabledReason: root.blockedByReadOnly
+                summary: healthController.analysisFolderError.length > 0 ? healthController.analysisFolderError
+                    : root.scanning || !healthController.analysisFoldersChecked ? ""
+                    : healthController.analysisFolderCount === 0 ? "Every song's analysis is where players look for it."
+                    : root.plural(healthController.analysisFolderCount, "song plays", "songs play")
+                        + " without waveform and beat grid: the analysis is in another folder."
+                running: root.scanning
+                notRun: !root.scanning && !healthController.analysisFoldersChecked
+                    && healthController.analysisFolderError.length === 0
+                ok: healthController.analysisFoldersChecked && healthController.analysisFolderCount === 0
+                    && healthController.analysisFolderError.length === 0
+                failed: healthController.analysisFolderError.length > 0
+                actionLabel: healthController.analysisFolderCount > 0 ? "Review folders" : ""
+                onActionRequested: root.detailRequested("analysisfolder")
+            }
+
+            HealthCheckCard {
                 objectName: "coverArtCard"
                 fixableCount: root.artworkRepairableCount
                 foundCount: root.artworkUnreadableCount

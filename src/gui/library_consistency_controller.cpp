@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "library_consistency_controller.hpp"
+#include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/product_names.hpp"
 
 #include <QtConcurrent/QtConcurrentRun>
@@ -55,6 +56,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/twin_names.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -1384,6 +1386,25 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     result.accentNamesError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
                 }
             }
+            // #551: analysis files outside the folder their track's path
+            // gives. Rows and paths only: no analysis file is opened.
+            if (!rekordboxPath.isEmpty()) {
+                try {
+                    const application::CatalogTracks catalogs = everyLibrary();
+                    std::set<std::uint32_t> fromCollection;
+                    const std::string pioneer = rekordboxPath.toStdString();
+                    if (std::filesystem::exists(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb")) {
+                        fromCollection = infrastructure::rekordbox::trackIdsFromRekordboxCollection(pioneer);
+                    }
+                    result.misplacedAnalysis = findMisplacedAnalysis(root, catalogs.rekordbox.value_or(std::vector<domain::Track>{}),
+                                                                    catalogs.oneLibrary.value_or(std::vector<domain::Track>{}), fromCollection);
+                    result.analysisFoldersChecked = true;
+                } catch (const application::OperationCancelled &) {
+                    throw;
+                } catch (const std::exception &e) {
+                    result.analysisFolderError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
+                }
+            }
             // #103: the rows every leg found missing (the earlier legs'
             // came with the request, this leg's are above), beside the
             // audio files no catalog names. The stick is walked only
@@ -1784,6 +1805,17 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
         m_stagedAccentNames.clear();
     }
     emit accentNamesChanged();
+    m_analysisFolders.clear();
+    m_analysisFolderError.clear();
+    m_analysisFoldersChecked = false;
+    if (!m_session || !m_session->writing()) {
+        if (m_session && !m_stagedAnalysisFolders.empty()) {
+            m_session->unstage(analysisFolderChangeId());
+        }
+        m_stagedAnalysisFolders.clear();
+        m_tickedAnalysisFolders.clear();
+    }
+    emit analysisFoldersChanged();
     m_unreadEntries.clear();
     emit uncheckedFilesChanged();
     m_movedFiles.clear();
@@ -2071,6 +2103,22 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             m_accentNamesError = QString::fromStdString(result.accentNamesError);
             emit accentNamesChanged();
         }
+        if (result.analysisFoldersChecked || !result.analysisFolderError.empty()) {
+            m_analysisFolders = std::move(result.misplacedAnalysis);
+            m_analysisFoldersChecked = result.analysisFoldersChecked;
+            m_analysisFolderError = QString::fromStdString(result.analysisFolderError);
+            // Ticked to start with: what Seabass put there itself. What rekordbox
+            // put there, and OneLibrary's own rows, wait for the DJ.
+            if (m_stagedAnalysisFolders.empty()) {
+                m_tickedAnalysisFolders.clear();
+                for (const MisplacedAnalysis &one : m_analysisFolders) {
+                    if (one.rekordbox && !one.fromRekordbox) {
+                        m_tickedAnalysisFolders.insert(one.dat);
+                    }
+                }
+            }
+            emit analysisFoldersChanged();
+        }
         if (!result.unreadEntries.empty()) {
             for (const auto &[key, said] : result.unreadEntries) {
                 m_unreadEntries.emplace(key, QString::fromStdString(said));
@@ -2344,6 +2392,14 @@ void LibraryConsistencyController::attachSession()
                     emit movedFilesChanged();
                     return;
                 }
+                if (changeId.startsWith(QStringLiteral("library-health:analysis-folder:"))) {
+                    m_stagedAnalysisFolders.clear();
+                    m_tickedAnalysisFolders.clear();
+                    m_rescanAfterSave = true;
+                    clearStagedStatusIfNothingStaged();
+                    emit analysisFoldersChanged();
+                    return;
+                }
                 if (changeId == RespellAccentsChange::changeId()) {
                     m_stagedAccentNames.clear();
                     m_rescanAfterSave = true;
@@ -2466,6 +2522,11 @@ void LibraryConsistencyController::attachSession()
                     m_stagedAccentNames.clear();
                     emit accentNamesChanged();
                 }
+                if (!m_stagedAnalysisFolders.empty() && !m_session->hasChange(analysisFolderChangeId())) {
+                    m_stagedAnalysisFolders.clear();
+                    m_tickedAnalysisFolders.clear();
+                    emit analysisFoldersChanged();
+                }
                 if (std::erase_if(m_stagedImportLeftovers, [this](const std::string &key) {
                         return !m_session->hasChange(removeImportLeftoverChangeId(key));
                     }) > 0) {
@@ -2494,6 +2555,9 @@ void LibraryConsistencyController::attachSession()
                 emit movedFilesChanged();
                 m_stagedAccentNames.clear();
                 emit accentNamesChanged();
+                m_stagedAnalysisFolders.clear();
+                m_tickedAnalysisFolders.clear();
+                emit analysisFoldersChanged();
                 m_stagedImportLeftovers.clear();
                 emit importLeftoversChanged();
                 m_importMarkStaged = false;
@@ -2636,6 +2700,11 @@ std::set<std::string> LibraryConsistencyController::filesWithStagedRowChanges() 
     for (const auto &[key, kind] : m_stagedMovedFiles) {
         if (kind == QLatin1String("relink")) {
             keys.insert(key);
+        }
+    }
+    for (const MisplacedAnalysis &one : m_analysisFolders) {
+        if (m_stagedAnalysisFolders.contains(one.dat)) {
+            keys.insert(application::normalizedPathKey(analysisFolderTrackFile(one)));
         }
     }
     // Kept with the staged change: its row may not be listed, or be listed
@@ -4088,6 +4157,124 @@ bool LibraryConsistencyController::accentNameStaged(const application::AccentRes
         && m_session->hasChange(RespellAccentsChange::changeId());
 }
 
+// ---- Analysis in the wrong folder (#551) ----------------------------------
+
+QString LibraryConsistencyController::analysisFolderChangeId() const
+{
+    return QStringLiteral("library-health:analysis-folder:") + m_rekordboxPath;
+}
+
+std::string LibraryConsistencyController::analysisFolderTrackFile(const MisplacedAnalysis &one) const
+{
+    const std::string root = infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(m_rekordboxPath)));
+    return pathToUtf8(pathFromUtf8(root) / pathFromUtf8(one.trackPath).relative_path());
+}
+
+QVariantList LibraryConsistencyController::analysisFolders() const
+{
+    const bool changeStaged = m_session && m_session->hasChange(analysisFolderChangeId());
+    QVariantList list;
+    for (const MisplacedAnalysis &one : m_analysisFolders) {
+        QVariantMap m;
+        m["key"] = QString::fromStdString(one.dat);
+        m["title"] = QString::fromStdString(one.title);
+        m["artist"] = QString::fromStdString(one.artist);
+        m["path"] = QString::fromStdString(one.trackPath);
+        m["folder"] = QString::fromStdString(one.dat.substr(0, one.dat.find_last_of('/')));  // path-ok: a file's folder, shown only
+        m["rekordboxOwn"] = one.fromRekordbox;
+        m["rekordbox"] = one.rekordbox;
+        m["oneLibrary"] = one.oneLibrary;
+        m["ticked"] = m_tickedAnalysisFolders.contains(one.dat);
+        m["staged"] = changeStaged && m_stagedAnalysisFolders.contains(one.dat);
+        list << m;
+    }
+    return list;
+}
+
+int LibraryConsistencyController::analysisFolderCount() const
+{
+    return static_cast<int>(m_analysisFolders.size());
+}
+
+int LibraryConsistencyController::analysisFolderTickedCount() const
+{
+    return static_cast<int>(m_tickedAnalysisFolders.size());
+}
+
+int LibraryConsistencyController::analysisFolderStagedCount() const
+{
+    if (!m_session || !m_session->hasChange(analysisFolderChangeId())) {
+        return 0;
+    }
+    return static_cast<int>(m_stagedAnalysisFolders.size());
+}
+
+bool LibraryConsistencyController::restageAnalysisFolders(std::set<std::string> wanted)
+{
+    std::vector<AnalysisFolderFix> fixes;
+    std::set<std::string> keys;
+    for (const MisplacedAnalysis &one : m_analysisFolders) {
+        if (!wanted.contains(one.dat)) {
+            continue;
+        }
+        const std::string file = analysisFolderTrackFile(one);
+        const QString name = one.title.empty() ? QString::fromStdString(one.trackPath.substr(one.trackPath.find_last_of('/') + 1))  // path-ok: a file name
+                                               : QString::fromStdString(one.title);
+        if (noPlaylistDeleteHolds(application::normalizedPathKey(file))) {
+            setErrorMessage(QStringLiteral("\"%1\" is staged for deletion as a track in no playlist, so its analysis cannot be "
+                                           "moved in the same save. Unstage that delete first, or save it first.")
+                                .arg(name));
+            return false;
+        }
+        fixes.push_back({one.trackPath, one.dat, one.rekordbox, one.oneLibrary, AnalysisMoveChoice::LeaveConflict, name});
+        keys.insert(one.dat);
+    }
+    const int count = static_cast<int>(fixes.size());
+    if (fixes.empty()) {
+        if (m_session) {
+            m_session->unstage(analysisFolderChangeId());
+        }
+    } else if (!ensureSessionForStaging()
+               || !m_session->stage(std::make_unique<FixAnalysisFolderChange>(m_rekordboxPath, std::move(fixes)))) {
+        return false;  // the session reported the lock refusal; the page shows it
+    }
+    m_stagedAnalysisFolders = keys;
+    m_tickedAnalysisFolders = std::move(keys);
+    emit analysisFoldersChanged();
+    if (count > 0) {
+        setStagedStatusMessage(QStringLiteral("Staged moving the analysis of %1 track(s). Press Save to write it.").arg(count));
+    } else {
+        clearStagedStatusIfNothingStaged();
+    }
+    return true;
+}
+
+void LibraryConsistencyController::setAnalysisFolderTicked(const QString &key, bool ticked)
+{
+    if (busy()) {
+        return;
+    }
+    setErrorMessage({});
+    std::set<std::string> wanted = m_tickedAnalysisFolders;
+    if (ticked) {
+        wanted.insert(key.toStdString());
+    } else {
+        wanted.erase(key.toStdString());
+    }
+    if (!restageAnalysisFolders(std::move(wanted))) {
+        emit analysisFoldersChanged();  // the box goes back to what is so
+    }
+}
+
+void LibraryConsistencyController::stageTickedAnalysisFolders()
+{
+    if (busy()) {
+        return;
+    }
+    setErrorMessage({});
+    restageAnalysisFolders(m_tickedAnalysisFolders);
+}
+
 namespace
 {
 QString megabytes(std::uint64_t bytes)
@@ -4528,6 +4715,7 @@ void LibraryConsistencyController::clearStagedStatusIfNothingStaged()
         && !m_sampleRateFillStaged && m_stagedPlaylists.empty() && !m_danglingFixStaged && !m_unresolvedFixStaged
         && !m_importMarkStaged
         && m_stagedNoPlaylistFiles.empty() && m_stagedCueTables.empty() && m_stagedMovedFiles.empty() && m_stagedAccentNames.empty()
+        && m_stagedAnalysisFolders.empty()
         && m_stagedImportLeftovers.empty()) {
         setStatusMessage({});
     }

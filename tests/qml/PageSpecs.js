@@ -114,6 +114,7 @@ function allPageSpecs(c) {
         {name: "CueTablePage", props: stickProps({})},
         {name: "MovedFilesPage", props: stickProps({})},
         {name: "AccentNamesPage", props: stickProps({})},
+        {name: "AnalysisFolderPage", props: stickProps({})},
         {name: "NoPlaylistTracksPage", props: stickProps({})},
         {name: "PlaylistSyncPage", props: stickProps({})},
         {name: "PlaylistSummaryPage", props: props({})},

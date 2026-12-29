@@ -459,6 +459,26 @@ TestCase {
         compare(card.actionLabel, "Review broken files");
     }
 
+    // The fixture's analysis files are not in the folders its paths give
+    // (#551): the card counts what the controller lists.
+    function test_analysisInTheWrongFolderIsCounted() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const page = createTemporaryObject(pageComponent, testCase, {
+            rekordboxPath: stick + "/PIONEER",
+            enginePath: ""
+        });
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy && controller.analysisFoldersChecked, 120000);
+        compare(controller.analysisFolderError, "");
+        verify(controller.analysisFolderCount > 0, "the fixture has such tracks");
+        const card = findByObjectName(page, "analysisFolderCard");
+        compare(card.foundCount, controller.analysisFolderCount);
+        compare(card.fixableCount, controller.analysisFolderCount);
+        verify(!card.ok && !card.failed && !card.notRun && !card.running);
+        compare(card.actionLabel, "Review folders");
+        verify(!/[\u2013\u2014]|--/.test(card.title + card.summary), "no dashes on screen");
+    }
+
     // Every card that offers a review asks for its OWN check's page. They
     // all used to open one shared page with every check's repair on it, so
     // a press on "Review sample rates" landed on a list of missing files;
@@ -477,6 +497,7 @@ TestCase {
             {card: "importPromptCard", section: "import"},
             {card: "sampleRateCard", section: "samplerates"},
             {card: "analysisFilesCard", section: "analysisfiles"},
+            {card: "analysisFolderCard", section: "analysisfolder"},
             {card: "coverArtCard", section: "artwork"},
             {card: "playlistSyncCard", section: "playlists"},
             {card: "noPlaylistCard", section: "noplaylist"},

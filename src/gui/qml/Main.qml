@@ -1700,6 +1700,11 @@ ApplicationWindow {
     }
 
     Component {
+        id: analysisFolderPageComponent
+        AnalysisFolderPage {}
+    }
+
+    Component {
         id: movedFilesPageComponent
         MovedFilesPage {
             experimentalFeaturesEnabled: appSettingsCtrl.experimentalFeaturesEnabled
@@ -1726,6 +1731,7 @@ ApplicationWindow {
         case "cuetables": return cueTablePageComponent;
         case "movedfiles": return movedFilesPageComponent;
         case "accentnames": return accentNamesPageComponent;
+        case "analysisfolder": return analysisFolderPageComponent;
         }
         console.warn("Library Health: no page for the check \"" + section + "\"");
         return null;

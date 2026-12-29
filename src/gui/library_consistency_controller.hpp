@@ -26,6 +26,7 @@
 #include "gui/edit/direct_write_hold.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "domain/playlist_sync.hpp"
+#include "gui/edit/changes/analysis_folder_move.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "domain/tracks_in_no_playlist.hpp"
 #include "domain/onelibrary_cue_table.hpp"
@@ -381,6 +382,11 @@ struct LibraryConsistencyScanResult
     // stick's libraries.
     std::vector<application::AccentRespelling> accentNames;
     std::string accentNamesError;
+    // The last leg, full depth only (#551): tracks whose analysis files are
+    // not in the folder their path gives.
+    std::vector<MisplacedAnalysis> misplacedAnalysis;
+    bool analysisFoldersChecked = false;
+    std::string analysisFolderError;
     // Rows whose path could not be read: "<format>/<row id>" and what to
     // say of it.
     std::vector<std::pair<std::string, std::string>> unreadEntries;
@@ -631,6 +637,14 @@ private:
     Q_PROPERTY(int accentNameOnlyDeviceLibraryCount READ accentNameOnlyDeviceLibraryCount NOTIFY accentNamesChanged)
     Q_PROPERTY(int unstagedAccentNameOneClickCount READ unstagedAccentNameOneClickCount NOTIFY accentNamesChanged)
     Q_PROPERTY(int accentNameStagedCount READ accentNameStagedCount NOTIFY accentNamesChanged)
+    // Analysis in the wrong folder (#551): rows of {key, title, artist, path,
+    // folder, rekordboxOwn, rekordbox, oneLibrary, ticked, staged}.
+    Q_PROPERTY(QVariantList analysisFolders READ analysisFolders NOTIFY analysisFoldersChanged)
+    Q_PROPERTY(QString analysisFolderError READ analysisFolderError NOTIFY analysisFoldersChanged)
+    Q_PROPERTY(bool analysisFoldersChecked READ analysisFoldersChecked NOTIFY analysisFoldersChanged)
+    Q_PROPERTY(int analysisFolderCount READ analysisFolderCount NOTIFY analysisFoldersChanged)
+    Q_PROPERTY(int analysisFolderTickedCount READ analysisFolderTickedCount NOTIFY analysisFoldersChanged)
+    Q_PROPERTY(int analysisFolderStagedCount READ analysisFolderStagedCount NOTIFY analysisFoldersChanged)
     // Rows whose path could not be read: neither there nor missing.
     Q_PROPERTY(QStringList unreadEntries READ unreadEntries NOTIFY uncheckedFilesChanged)
     // Tracks whose rows point at a file that is gone, and the files on
@@ -821,6 +835,12 @@ public:
     int accentNameOnlyDeviceLibraryCount() const;
     int unstagedAccentNameOneClickCount() const;
     int accentNameStagedCount() const;
+    QVariantList analysisFolders() const;
+    QString analysisFolderError() const { return m_analysisFolderError; }
+    bool analysisFoldersChecked() const { return m_analysisFoldersChecked; }
+    int analysisFolderCount() const;
+    int analysisFolderTickedCount() const;
+    int analysisFolderStagedCount() const;
     QStringList unreadEntries() const;
     int cueTableLeftAloneCount() const { return m_cueTables.noReadableFile + m_cueTables.notUnderstood; }
     int cueTableStagedCount() const;
@@ -956,6 +976,13 @@ public:
     Q_INVOKABLE void putAllAccentsRight();
     Q_INVOKABLE void unstageAccentName(const QString &expectedPath);
     Q_INVOKABLE void unstageAccentNames();
+
+    // Analysis in the wrong folder (#551). `key` is a row's key from
+    // analysisFolders. Ticking restages the one change for the ticked rows;
+    // no tick left unstages it. A scan ticks what is safe and stages nothing,
+    // so stageTickedAnalysisFolders stages those ticks as they are.
+    Q_INVOKABLE void setAnalysisFolderTicked(const QString &key, bool ticked);
+    Q_INVOKABLE void stageTickedAnalysisFolders();
     // Stages removing every listed import leftover not staged yet, one
     // change per file (RemoveImportLeftoverChange): backed up, so Undo
     // puts them back.
@@ -1007,6 +1034,7 @@ signals:
     void damagedAnalysisChanged();
     void uncheckedFilesChanged();
     void accentNamesChanged();
+    void analysisFoldersChanged();
     void movedFilesChanged();
     void importLeftoversChanged();
     void importStateChanged();
@@ -1184,6 +1212,15 @@ private:
     // Stages the change for the listed ones among `wanted`, in place of the
     // one staged before. False when staging was refused.
     bool restageAccentNames(std::set<std::string> wanted);
+
+    std::vector<MisplacedAnalysis> m_analysisFolders;
+    QString m_analysisFolderError;
+    bool m_analysisFoldersChecked = false;
+    std::set<std::string> m_tickedAnalysisFolders;  // by the row's .DAT
+    std::set<std::string> m_stagedAnalysisFolders;  // the same, all in the one staged change
+    QString analysisFolderChangeId() const;
+    std::string analysisFolderTrackFile(const MisplacedAnalysis &one) const;
+    bool restageAnalysisFolders(std::set<std::string> wanted);
     std::map<std::string, QString> m_unreadEntries;                 // by "<format>/<row id>"
     std::set<int64_t> m_stagedCueTables;  // content ids
     // Stages one LevelCueTableChange for the listed rows among `wanted`,
