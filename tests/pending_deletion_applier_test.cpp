@@ -215,6 +215,26 @@ int main()
         std::cout << "case 1 (real file: actually deleted from disk, cleared from manifest) OK\n";
     }
 
+    // The same for a song with an accent in its folder and its name: on
+    // Windows it was looked for under another name and reported as deleted,
+    // and stayed.
+    {
+        fs::remove(manifestPath);
+        const fs::path filePath = root / "Contents" / pathFromUtf8("Beyonc\xc3\xa9") / pathFromUtf8("D\xc3\xa9j\xc3\xa0 Vu.mp3");
+        touch(filePath);
+        PendingDeletionManifest manifest(pathToUtf8(manifestPath));
+        manifest.append(makeEntry(pathToUtf8(filePath)));
+
+        const auto given = manifest.list();
+        const auto outcomes = applyPendingDeletions(given, pathToUtf8(root), manifest);
+        everyEntryReportedOnce(given, outcomes, false);
+        assert(outcomes.size() == 1);
+        assert(outcomes[0].status == PendingDeletionOutcome::Status::Deleted);
+        assert(!fs::exists(filePath) && "reported as deleted, so it is gone from the stick");
+        assert(manifest.list().empty());
+        std::cout << "case 1b (a song with an accent in its name is really deleted) OK\n";
+    }
+
     // A file already gone from disk (e.g. removed by hand since the
     // manifest entry was recorded) is treated as done, not an error --
     // still cleared from the manifest, since there's nothing left to
