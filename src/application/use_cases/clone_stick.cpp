@@ -55,6 +55,7 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.archivePath = options.backup.archivePath;
     restore.targetRoot = options.targetRoot;
     restore.exact = options.exact;
+    restore.targetRefusal = options.targetRefusal;
     restore.cancel = options.cancel;
     restore.libraryCheck = options.libraryCheck;
     restore.targetLabel = options.targetLabel;
@@ -160,6 +161,11 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     outcome.restoreStarted = true;
     outcome.restore = RestoreStickBackup::execute(restoreOptionsFor(options), reporter);
     outcome.message = outcome.restore.message;
+    if (outcome.restore.notTheTarget) {
+        outcome.restoreStarted = false;
+        outcome.status = CloneStickOutcome::Status::Refused;
+        return outcome;
+    }
     switch (outcome.restore.status) {
     case RestoreSummary::Status::Restored: outcome.status = CloneStickOutcome::Status::Cloned; break;
     case RestoreSummary::Status::RestoredWithProblems: outcome.status = CloneStickOutcome::Status::ClonedWithProblems; break;

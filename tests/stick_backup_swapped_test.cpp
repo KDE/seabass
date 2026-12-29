@@ -361,19 +361,21 @@ void pulledDuringAClone()
 // copy would delete what is on the one that is there now.
 void anotherTargetThanTheOnePicked()
 {
-    enum class When { BeforeStart, BetweenTheHalves, SameOneBack, NotKnownNow, CopyWithAnotherSerial };
+    enum class When { BeforeStart, BetweenTheHalves, SameOneBack, NotKnownNow, CopyWithAnotherSerial, NoNumber, KnownLater };
     for (const When when : {When::BeforeStart, When::BetweenTheHalves, When::SameOneBack, When::NotKnownNow,
-                            When::CopyWithAnotherSerial}) {
+                            When::CopyWithAnotherSerial, When::NoNumber, When::KnownLater}) {
         const std::string what = "the target, "
             + std::string(when == When::BeforeStart          ? "exchanged before the start"
                           : when == When::BetweenTheHalves   ? "exchanged while the backup runs"
                           : when == When::SameOneBack        ? "unplugged and back"
                           : when == When::NotKnownNow        ? "with a number that can't be read any more"
+                          : when == When::NoNumber           ? "without any number"
+                          : when == When::KnownLater         ? "with a number that can only be read later"
                                                              : "exchanged for an exact copy of it");
         Fixture f;
         const fs::path target = f.root / "TARGET";
         writeFile(target / "of-this-stick.txt", "keep me");
-        std::atomic<char> there = 'T';
+        std::atomic<char> there = when == When::NoNumber || when == When::KnownLater ? '-' : 'T';
         seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&there, target](const QString &root) {
             StickIdentity stick;
             if (seabass::gui::pathFromQString(root) == target && there != '-') {
@@ -402,17 +404,17 @@ void anotherTargetThanTheOnePicked()
         clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
                         QStringLiteral("TARGET"), pathToQString(f.backups));
         wait();
-        there = when == When::BeforeStart ? 'O' : when == When::NotKnownNow ? '-' : when == When::CopyWithAnotherSerial ? 'C' : 'T';
+        there = when == When::BeforeStart ? 'O' : when == When::NotKnownNow || when == When::NoNumber ? '-' : when == When::CopyWithAnotherSerial ? 'C' : 'T';
         clone.start(true);
         wait();
         const QString said = clone.errorMessage();
         const bool untouched = fs::exists(target / "of-this-stick.txt") && !fs::exists(target / "PIONEER");
-        if (when == When::SameOneBack) {
+        if (when == When::SameOneBack || when == When::NoNumber) {
             expect(said.isEmpty() && !untouched && fs::exists(target / "PIONEER"), what + ": copied to");
         } else {
             expect(untouched, what + ": not touched");
             expect(said.contains(QStringLiteral("The target was not touched."))
-                       && said.contains(when == When::NotKnownNow ? QStringLiteral("could not make sure")
+                       && said.contains(when == When::NotKnownNow || when == When::KnownLater ? QStringLiteral("could not make sure")
                                                                   : QStringLiteral("Another stick is where USB stick TARGET was")),
                    what + ": said, with a way on");
             expect(fs::exists(f.archive) == (when == When::BetweenTheHalves), what + ": refused as early as it can be");

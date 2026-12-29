@@ -64,6 +64,10 @@ struct RestoreOptions
     // Overlay (default): files on the target that are not in the backup
     // stay. Exact: they are removed after the restore.
     bool exact = false;
+    // Why the stick at targetRoot is not, or can't be told to be, the one that
+    // was picked (#626); empty: it is. Asked right before the first write, and
+    // again before an exact restore removes anything.
+    std::function<std::string()> targetRefusal;
     CancellationToken cancel = CancellationToken::none();
     std::function<void(const RestoreProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
@@ -175,6 +179,8 @@ struct RestoreSummary
     };
     Status status = Status::Failed;
     std::string message;
+    // Failed with nothing written: `message` is what targetRefusal said.
+    bool notTheTarget = false;
     std::size_t filesWritten = 0;
     std::size_t filesUnchanged = 0;
     // Files this restore deliberately did not write because their
