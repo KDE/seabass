@@ -207,6 +207,23 @@ void setEngineGenre(const GenreStick &s, const Track &track, const std::optional
     (void)set;
 }
 
+// Points the Engine row of `track` at the file its rekordbox row names. The
+// shared fixture's Engine rows name files under Engine Library/Contents and
+// rekordbox's rows files under the stick's Contents, so no row of the one
+// names a file of the other. A restore is staged on one song's rows, folded
+// by the file they name; a row naming another file is left alone as
+// another track's (#626).
+void pointEngineRowAtTheFile(const GenreStick &s, const Track &track)
+{
+    const std::string onEngine =
+        pathToGenericUtf8(pathFromUtf8(track.filePath).lexically_relative(pathFromUtf8(s.stick.engineUtf8())));
+    assert(onEngine.rfind("../", 0) == 0 && onEngine.find('\'') == std::string::npos);
+    const bool set =
+        testing::sqlExec(s.stick.db, "UPDATE Track SET path = '" + onEngine + "' WHERE id = " + track.engineId + ";");
+    assert(set);
+    (void)set;
+}
+
 std::string engineGenre(const GenreStick &s, const Track &track)
 {
     const auto rows = testing::sqlRows(s.stick.db, "SELECT genre FROM Track WHERE id = " + track.engineId + ";");
@@ -1284,6 +1301,7 @@ int main(int argc, char **argv)
         // The proposal the Restore page stages on Engine's row of `track`.
         const auto restoreOf = [](const GenreStick &s, const Track &track, const std::string &rekordbox,
                                   const std::string &engine, const std::string &backup, bool unread = false) {
+            pointEngineRowAtTheFile(s, track);
             domain::MetadataRestoreProposal proposal;
             proposal.stickTrack.filePath = track.filePath;
             proposal.stickTrack.title = "Restored";
