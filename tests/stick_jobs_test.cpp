@@ -3472,6 +3472,66 @@ void aPrefetchStopsForATaggedSaveAndRunsAfter()
     closeSessions({&f.stickA});
 }
 
+// A copy replaces the target's files under any reader, as a restore does
+// (#623): from its start until it is over nothing is read there, and the
+// player lets go of a song from it (Main.qml binds readRefusedPlaces to
+// it). The stick copied from stays readable. Said in words about a copy.
+// The copy's own check still reads the library it wrote.
+void aCopyKeepsReadersOffTheStickItReplaces()
+{
+    Fixture f;
+    std::error_code ec;
+    fs::create_directories(f.stickA / "Engine Library", ec);
+    fs::copy(fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine" / "Database2",
+             f.stickA / "Engine Library" / "Database2", fs::copy_options::recursive, ec);
+    expect(!ec, "stick A has an Engine library", ec.message());
+    listTheSticks({f.stickA, f.stickB});
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    const QString source = pathToQString(f.stickA);
+    const QString target = pathToQString(f.stickB);
+    const QString song = pathToQString(f.stickB / "Contents" / "a.mp3");
+
+    holdCopiesAtTheSourceRead();
+    std::unique_ptr<seabass::gui::CloneStickController> clone =
+        configureAClone(f, f.stickA, "STICKA", f.stickB, "STICKB");
+    expect(registry->readRefusedPlaces().isEmpty(), "nothing runs: every stick is read");
+    holdCopies = true;
+    clone->start(false);
+    expect(spinUntil([] { return copyHeld.load(); }) && clone->cloning(), "a copy of stick A onto stick B runs");
+
+    const QStringList refused = registry->readRefusedPlaces();
+    expect(refused == QStringList{target}, "nothing is read from stick B, and only from there",
+           refused.join(QStringLiteral(", ")).toStdString());
+    const QString play = registry->readRefusal(song, QStringLiteral("play"));
+    expect(play.startsWith(QStringLiteral("Seabass is copying a library onto "))
+               && play.endsWith(QStringLiteral(" right now. Play its tracks when the copy is done, or cancel the copy.")),
+           "a song from there says why it does not play", play.toStdString());
+    expect(registry->readRefusal(source, QStringLiteral("play")).isEmpty(), "a song from stick A plays on");
+    expect(registry->readRefusal(target, QStringLiteral("leave")).isEmpty(), "no page closes, the copy's own least");
+    expect(!registry->stickJobRunning() && registry->stickJobStartRefusal().isEmpty(),
+           "it is no backup or restore: one of another stick may start");
+    const QString eject = registry->ejectRefusal(target);
+    expect(eject.startsWith(QStringLiteral("Seabass is copying a library onto "))
+               && eject.endsWith(QStringLiteral("Eject it when the copy is done, or cancel the copy first.")),
+           "Eject says it as before", eject.toStdString());
+
+    holdCopies = false;
+    spinUntil([&] { return !clone->busy() && !clone->result().isEmpty(); });
+    const QVariantMap result = clone->result();
+    const QStringList warnings = result.value(QStringLiteral("warnings")).toStringList();
+    expect(result.value(QStringLiteral("status")).toString() == QStringLiteral("cloned")
+               && result.value(QStringLiteral("databaseChecked")).toBool() && warnings.isEmpty(),
+           "the copy is done, and read what it wrote to check it",
+           (result.value(QStringLiteral("message")).toString() + QStringLiteral(" | ")
+            + warnings.join(QStringLiteral(" | "))).toStdString());
+    expect(registry->readRefusedPlaces().isEmpty()
+               && !seabass::infrastructure::StickJobGate::instance().holds(f.stickB),
+           "stick B is read again once it is over");
+    clone.reset();
+    seabass::gui::CloneStickController::setStickReaderForTesting({});
+    EditSessionRegistry::setStickRootOfFolderForTesting({});
+}
+
 // rekordbox or Engine DJ writing the stick during a backup leaves its
 // database out of it: the DJ software guard watches and warns during a
 // backup's hold too, though a backup is no write.
@@ -3808,6 +3868,7 @@ int main(int argc, char **argv)
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();
+    aCopyKeepsReadersOffTheStickItReplaces();
 #if !defined(_WIN32)
     for (const bool copy : {false, true}) {
         aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, true, true);

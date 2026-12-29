@@ -2414,15 +2414,19 @@ bool TrackImportController::importNow()
         setErrorMessage(running);
         return false;
     }
-    // The files are read where they are: not from a stick a restore is
-    // replacing (#342).
+    // The files are read where they are: not from a stick a restore or a
+    // copy is replacing (#342).
     QStringList aheadSources;
     for (const auto &file : m_aheadPlan) {
         aheadSources << pathToQString(file.source);
         if (const auto root = infrastructure::StickJobGate::instance().readRefusedRoot(file.source)) {
-            setErrorMessage(tr("Not imported: Seabass is restoring a backup to %1, which these tracks are copied "
-                               "from, right now. Nothing was copied. Import them when the restore is done.")
-                                .arg(EditSessionRegistry::instance()->jobStickName(QString::fromStdString(*root))));
+            const auto job = infrastructure::StickJobGate::instance().jobAt(file.source);
+            const QString why = job && job->purpose == "clone"
+                ? tr("Not imported: Seabass is copying a library onto %1, which these tracks are copied from, right "
+                     "now. Nothing was copied. Import them when that copy is done.")
+                : tr("Not imported: Seabass is restoring a backup to %1, which these tracks are copied from, right "
+                     "now. Nothing was copied. Import them when the restore is done.");
+            setErrorMessage(why.arg(EditSessionRegistry::instance()->jobStickName(QString::fromStdString(*root))));
             return false;
         }
     }

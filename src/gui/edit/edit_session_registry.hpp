@@ -87,6 +87,7 @@ class EditSessionRegistry : public QObject
     // The roots of the sticks a restore is replacing right now, where
     // nothing is read either (#342, StickJobGate::Job::readsRefused): the
     // player stops a track from one (PlaybackController::readRefusedPlaces).
+    // The target of a copy from another stick is one of them (#623).
     Q_PROPERTY(QStringList readRefusedPlaces READ readRefusedPlaces NOTIFY stateChanged)
     // The kind of activity holding a library right now, which the process
     // guard's warning words itself by (DjSoftwareGuardController): "staged"
@@ -139,8 +140,8 @@ public:
     // An empty path is covered only by a write that names no stick.
     Q_INVOKABLE bool writingAt(const QString &path) const;
     QStringList readRefusedPlaces() const;
-    // Why `action` may not read the stick `path` is on now: a restore is
-    // replacing it (#342). What, why and what next, as jobRefusal() says
+    // Why `action` may not read the stick `path` is on now: a restore or a
+    // copy is replacing it (#342). What, why and what next, as jobRefusal() says
     // it ("browse", "open", "play", "leave"); empty when reads of it are
     // allowed.
     Q_INVOKABLE QString readRefusal(const QString &path, const QString &action) const;
@@ -443,15 +444,16 @@ public:
     // from it), "freeUp", "speedTest" or "backup". The reads "browse",
     // "open" (any other page about it), "play", "leave" (a page open on
     // it is closed) and "saveFrom" (a save elsewhere that copies from it)
-    // are refused only on a stick a restore is replacing
-    // (#342): empty for every other job. The job is found by its
+    // are refused only on a stick a restore or a copy is replacing
+    // (#342; "leave" not by a copy): empty for every other job. The job is found by its
     // hold of `libraryId`, or on the stick at `mountPoint` or under the
     // library's edit session (a stick with no library has none). Empty when no job has the stick, and for
     // the job's own action: its card opens the job's page.
     Q_INVOKABLE QString jobRefusal(const QString &libraryId, const QString &action,
                                    const QString &mountPoint = QString()) const;
     // The job on that stick, found as jobRefusal() finds it: "backup",
-    // "restore" (onto it), "restore-source" (from it) or empty.
+    // "restore" (onto it), "restore-source" (from it), "clone" (a library
+    // is copied onto it) or empty.
     Q_INVOKABLE QString stickJobKind(const QString &libraryId, const QString &mountPoint = QString()) const;
     static QString jobRefusalSentence(const QString &purpose, const QString &name, const QString &action);
     // Why the stick at `mountPoint` may not be formatted now: a backup or

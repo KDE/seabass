@@ -5632,6 +5632,23 @@ public:
         m_stickJobs[root] = std::move(hold);
         return true;
     }
+    // A copy of another stick's library onto the stick at `root` (#623), as
+    // CloneStickController::start() holds its two sticks: `source` is read,
+    // `root` replaced. Until releaseStickJob(root). False when refused.
+    Q_INVOKABLE bool holdCopyOnto(const QString &source, const QString &root)
+    {
+        auto hold = std::make_unique<seabass::gui::DirectWriteHold>();
+        hold->setActivity(QStringLiteral("clone"), {}, {QStringLiteral("COPYFROM"), QStringLiteral("COPYONTO")});
+        const QString sourceId = QStringLiteral("stick-copy-") + source;
+        const QString targetId = QStringLiteral("stick-copy-") + root;
+        if (hold->acquire({sourceId, targetId}, QStringLiteral("COPYFROM"), {}, {source, root}, {QString(), QString()},
+                          seabass::gui::DirectWriteHold::Kind::Exclusive, {sourceId})) {
+            return false;
+        }
+        hold->refuseReadsForCopyOnto(root);
+        m_stickJobs[root] = std::move(hold);
+        return true;
+    }
     // The mark an import's copy holds on the stick at `root` while it has
     // the stick's .write.lock (#342), without an import: for a backup or a
     // restore that must not start meanwhile. Until unmarkImportOn(root).

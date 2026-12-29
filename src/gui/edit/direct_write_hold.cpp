@@ -208,6 +208,16 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
     return std::nullopt;
 }
 
+void DirectWriteHold::refuseReadsForCopyOnto(const QString &root)
+{
+    if (root.isEmpty()) {
+        return;
+    }
+    m_job = infrastructure::holdStickForJob(pathFromQString(root), "clone");
+    infrastructure::StickJobGate::instance().setReadsRefused(pathFromQString(root), true);
+    EditSessionRegistry::instance()->announceStickJobChange();
+}
+
 void DirectWriteHold::release(bool succeeded)
 {
     releaseAs(succeeded, false);

@@ -36,8 +36,9 @@ Rectangle {
     // null: no backup or restore is then ever seen on the stick.
     property var editRegistry: null
     // A backup or a restore has this stick (#342): "backup", "restore"
-    // (onto it), "restore-source" (from it) or "backup-archive" (another
-    // stick's backup is written to it, #371), and the badge says so.
+    // (onto it), "restore-source" (from it), "backup-archive" (another
+    // stick's backup is written to it, #371) or "clone" (another stick's
+    // library is copied onto it), and the badge says so.
     // Eject waits for it, saying why (EditSessionRegistry.jobRefusal).
     readonly property string stickJob: {
         const reg = root.editRegistry;
@@ -53,7 +54,8 @@ Rectangle {
     // eject itself is refused with (EditSessionRegistry.ejectRefusal).
     readonly property string ejectRefusal: {
         const reg = root.editRegistry;
-        if (root.stickJob.length > 0) {
+        // A copy's hold is among the others below.
+        if (root.stickJob.length > 0 && root.stickJob !== "clone") {
             return reg.jobRefusal(String(root.row.libraryId || ""), "eject", root.mountPoint);
         }
         if (!root.hasRow || reg === null || reg === undefined || typeof reg.ejectRefusal !== "function"
@@ -385,9 +387,11 @@ Rectangle {
                                 objectName: "stickJobBadge"
                                 visible: root.stickJob.length > 0
                                 label: root.stickJob === "backup" ? "Backing up" : root.stickJob === "backup-archive" ? "Backup going here"
-                                    : root.stickJob === "restore-source" ? "Restoring from it" : "Restoring"
+                                    : root.stickJob === "restore-source" ? "Restoring from it"
+                                    : root.stickJob === "clone" ? "Copying onto it" : "Restoring"
                                 badgeColor: Theme.accent
-                                iconName: root.stickJob.startsWith("backup") ? "backup" : "document-revert"
+                                iconName: root.stickJob.startsWith("backup") ? "backup"
+                                    : root.stickJob === "clone" ? "edit-copy" : "document-revert"
                             }
                             StatusBadge {
                                 objectName: "okToUnplugBadge"

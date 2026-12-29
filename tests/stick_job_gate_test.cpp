@@ -159,6 +159,22 @@ int main()
         check(!StickJobGate::instance().readsRefused(target), "let go of with the hold");
         check(readOf(targetLibrary).empty(), "the target is read again once the restore is over");
         std::cout << "case 3 (a restore's target is not read, other sticks are) OK\n";
+
+        // A copy from another stick replaces its target the same way (#623),
+        // in words of its own, and is no backup or restore, of which only
+        // one runs at a time.
+        {
+            const auto job = holdStickForJob(target, "clone");
+            StickJobGate::instance().setReadsRefused(target, true);
+            const std::string refused = readOf(targetLibrary);
+            check(refused.find("copying a library onto this stick") != std::string::npos
+                      && refused.find("restor") == std::string::npos,
+                  "a read of a copy's target is refused in words about a copy");
+            check(StickJobGate::refusalSentence("clone").find("copying a library onto this stick") != std::string::npos,
+                  "and so is a write");
+            check(!StickJobGate::instance().firstJob().has_value(), "a copy is no backup or restore");
+        }
+        std::cout << "case 4 (a copy's target is not read) OK\n";
     }
 
     fs::remove_all(scratch, ec);

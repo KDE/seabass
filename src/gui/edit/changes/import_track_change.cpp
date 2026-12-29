@@ -1194,6 +1194,13 @@ namespace
 QString sourceBeingRestored(const QStringList &sources, const QString &subject)
 {
     for (const QString &path : sources) {
+        const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(path));
+        if (job && job->readsRefused && job->purpose == "clone") {
+            return QStringLiteral("Seabass is copying a library onto the stick %1 is copied from right now, so "
+                                  "nothing is read from it. Nothing was imported. Your changes stay staged; press "
+                                  "Save when that copy is done.")
+                .arg(subject);
+        }
         if (infrastructure::StickJobGate::instance().readsRefused(pathFromQString(path))) {
             return QStringLiteral("Seabass is restoring a backup to the stick %1 is copied from right now, so "
                                   "nothing is read from it. Nothing was imported. Your changes stay staged; press "

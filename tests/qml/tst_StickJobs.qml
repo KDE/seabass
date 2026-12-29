@@ -292,6 +292,38 @@ TestCase {
         player.stop();
     }
 
+    // A copy onto a stick replaces its files as a restore does (#623): the
+    // song from there stops, saying why in words about a copy. One from
+    // the stick that is copied plays on.
+    function test_c1_aCopyStopsOnlyTheSongOfItsTarget() {
+        const win = makeWindow();
+        const player = windowPlayer(win);
+        const source = controllerFixture.jobStick("COPYFROM");
+        const target = controllerFixture.jobStick("COPYONTO");
+        heldJobRoots = heldJobRoots.concat([target]);
+
+        loadQueue(player, source + "/PIONEER");
+        verify(controllerFixture.holdCopyOnto(source, target), "the copy has both sticks");
+        wait(200);
+        compare(player.hasTrack, true, "a song from the stick that is copied stays");
+        controllerFixture.releaseStickJob(target);
+
+        loadQueue(player, target + "/PIONEER");
+        compare(player.hasTrack, true);
+        verify(controllerFixture.holdCopyOnto(source, target), "and again, with a song from the other one");
+        tryCompare(player, "hasTrack", false, 5000, "the song of the stick copied onto stops");
+        const said = EditSessionRegistry.readRefusal(target + "/PIONEER", "play");
+        compare(said, "Seabass is copying a library onto COPYONTO right now. Play its tracks when the copy is done, "
+                + "or cancel the copy.");
+        compare(EditSessionRegistry.readRefusal(target, "leave"), "", "no page closes: the copy's own is open");
+        compare(findChild(win, "stickGoneDialog").opened, false);
+        compare(EditSessionRegistry.stickJobRunning, false, "a backup of a third stick may still start");
+        controllerFixture.releaseStickJob(target);
+        loadQueue(player, target + "/PIONEER");
+        compare(player.hasTrack, true, "and plays again once the copy is over");
+        player.stop();
+    }
+
     // A restore is a write only on the stick it writes (#342): restoring
     // onto stick A, stick B's rows draw their waveforms and a queue on B
     // goes on, where before every stick waited for the restore. A's own

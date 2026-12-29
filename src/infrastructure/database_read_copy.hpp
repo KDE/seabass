@@ -893,13 +893,14 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// Throws StickReadRefused when `path` is on a stick a restore is
-// replacing; else does nothing. Not for the restore's own check of what it
-// wrote (StickJobGate::OwnReads).
+// Throws StickReadRefused when `path` is on a stick a restore, or a copy
+// from another stick, is replacing; else does nothing. Not for their own
+// check of what they wrote (StickJobGate::OwnReads).
 inline void refuseReadDuringRestore(const std::filesystem::path &path)
 {
     if (!StickJobGate::OwnReads::active() && StickJobGate::instance().readsRefused(path)) {
-        throw StickReadRefused(StickJobGate::readRefusalSentence());
+        const auto job = StickJobGate::instance().jobAt(path);
+        throw StickReadRefused(job ? StickJobGate::readRefusalSentence(job->purpose) : StickJobGate::readRefusalSentence());
     }
 }
 

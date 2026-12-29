@@ -189,7 +189,7 @@ class PlaybackController : public QObject
     // binds it to EditSessionRegistry.readRefusedPlaces. A track loaded
     // from one, its audio or its library on it, stops when the restore
     // starts, and stoppedByRestore() says so: its file is about to be
-    // overwritten under the decoder.
+    // overwritten under the decoder. A copy onto the stick is the same (#623).
     Q_PROPERTY(QStringList readRefusedPlaces READ readRefusedPlaces WRITE setReadRefusedPlaces NOTIFY
                    readRefusedPlacesChanged)
     // As if every library were being written (tests, a stand-in): the

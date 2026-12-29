@@ -283,7 +283,9 @@ QString EditSessionRegistry::readRefusal(const QString &path, const QString &act
     if (!root) {
         return {};
     }
-    return jobRefusalSentence(QStringLiteral("restore"), jobStickName(QString::fromUtf8(root->c_str())), action);
+    const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(path));
+    return jobRefusalSentence(job ? QString::fromStdString(job->purpose) : QStringLiteral("restore"),
+                              jobStickName(QString::fromUtf8(root->c_str())), action);
 }
 
 bool EditSessionRegistry::stickJobRunning() const
@@ -434,7 +436,9 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
     // restored. Its hold put the stick in StickJobGate, a blank drive with
     // no library too; the hold of its library, when it has one, names it.
     // The one wording (#342): what the Eject button says on hover.
-    if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint))) {
+    // A copy's hold says it below, under the name the copy knows the stick by.
+    const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(mountPoint));
+    if (job && job->purpose != "clone") {
         return jobRefusalSentence(QString::fromStdString(job->purpose), jobStickName(mountPoint),
                                   QStringLiteral("eject"));
     }
@@ -526,6 +530,10 @@ QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
         if (holds.notes.empty() && onThisStick({}, id)) {
             return say(QString(), QString());
         }
+    }
+    // A copy onto a stick with no library, which no hold of one names.
+    if (job) {
+        return holdEjectSentence(QStringLiteral("clone"), jobStickName(mountPoint));
     }
     return {};
 }
@@ -1649,6 +1657,9 @@ QString EditSessionRegistry::jobSentence(const QString &purpose, const QString &
     if (purpose == QLatin1String("copy")) {
         return QStringLiteral("Seabass is copying %1 to another stick right now.").arg(name);
     }
+    if (purpose == QLatin1String("clone")) {
+        return QStringLiteral("Seabass is copying a library onto %1 right now.").arg(name);
+    }
     if (purpose == QLatin1String("archive-delete")) {
         return QStringLiteral("Seabass is deleting a backup on %1 right now.").arg(name);
     }
@@ -1664,7 +1675,7 @@ namespace
 // every sentence jobRefusalSentence() says.
 QString jobDoneWhen(const QString &purpose)
 {
-    if (purpose == QLatin1String("copy")) {
+    if (purpose == QLatin1String("copy") || purpose == QLatin1String("clone")) {
         return QStringLiteral("when the copy is done, or cancel the copy.");
     }
     // Managing the backups on a drive (#371): short, and not cancelled.
@@ -1732,11 +1743,17 @@ QString EditSessionRegistry::jobRefusalSentence(const QString &purpose, const QS
     if ((backup && action == QLatin1String("backup")) || (purpose == QLatin1String("restore") && action == QLatin1String("restore"))) {
         return {};
     }
-    // Reads are refused only by a restore onto the stick (#342): a backup
-    // only reads it, a restore's source is only read.
+    // Reads are refused only by a restore or a copy onto the stick (#342,
+    // #623): a backup only reads it, a restore's source is only read.
     const bool read = action == QLatin1String("browse") || action == QLatin1String("open")
         || action == QLatin1String("play") || action == QLatin1String("leave") || action == QLatin1String("saveFrom");
-    if (read && purpose != QLatin1String("restore")) {
+    const bool copyOnto = purpose == QLatin1String("clone");
+    if (read && purpose != QLatin1String("restore") && !copyOnto) {
+        return {};
+    }
+    // A copy stops with its page, which is open for as long as it runs: no
+    // page is closed for it, as that would take the copy's own along.
+    if (copyOnto && action == QLatin1String("leave")) {
         return {};
     }
     const QString when = jobDoneWhen(purpose);

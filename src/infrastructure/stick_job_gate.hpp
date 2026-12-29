@@ -31,7 +31,8 @@ namespace seabass::infrastructure
 // - SqlCipherDb's open for writing (OneLibrary);
 // - DirectWriteHold::acquire() for a write to that stick, Format, Eject.
 // On a restore's target reads are refused too (Job::readsRefused): every
-// read of a stick database (StickDatabaseRead, holdStickRead()).
+// read of a stick database (StickDatabaseRead, holdStickRead()). A copy of
+// one stick's library onto another holds its target the same way (#623).
 //
 // The holder is the job's DirectWriteHold (gui/edit/direct_write_hold.hpp),
 // which takes a Scope with the edit lock and lets go of it with the lock,
@@ -49,14 +50,15 @@ public:
     // may not name it.
     using Matcher = bool (*)(const std::string &path, const std::string &root);
 
-    // What holds a stick: "backup", "restore", or "restore-source" (the
-    // stick a restore reads its backup from). Only for the wording.
+    // What holds a stick: "backup", "restore", "restore-source" (the
+    // stick a restore reads its backup from) or "clone" (the stick a
+    // library is copied onto). For the wording, and firstJob().
     struct Job
     {
         std::string purpose;
         // Nothing on the stick is read meanwhile either: the target of a
-        // restore, which replaces the stick's files under any reader
-        // (#342). DirectWriteHold sets it with the hold; asked by
+        // restore or a copy, which replaces the stick's files under any
+        // reader (#342, #623). DirectWriteHold sets it with the hold; asked by
         // StickDatabaseRead and holdStickRead() (database_read_copy.hpp).
         bool readsRefused = false;
     };
@@ -140,7 +142,8 @@ public:
     // A stick a job has, the one it writes or reads whole ("backup" or
     // "restore", not a restore's "-source" stick), and its root as held;
     // nothing while no job runs. One backup or restore runs at a time
-    // (#342), so there is at most one.
+    // (#342), so there is at most one. A copy ("clone") is none of them:
+    // a backup or a restore of other sticks may run beside it.
     std::optional<std::pair<std::string, Job>> firstJob() const
     {
         if (!m_any.load(std::memory_order_acquire)) {
@@ -148,7 +151,7 @@ public:
         }
         const std::lock_guard<std::mutex> lock(m_mutex);
         for (const auto &[root, entry] : m_held) {
-            if (entry.job.purpose.find("-source") == std::string::npos) {
+            if (entry.job.purpose.find("-source") == std::string::npos && entry.job.purpose != "clone") {
                 return std::make_pair(root, entry.job);
             }
         }
@@ -217,10 +220,14 @@ public:
         }
     };
 
-    // Why a read of a stick a restore is replacing is refused (#342):
-    // what, why, what next.
-    static std::string readRefusalSentence()
+    // Why a read of a stick a restore or a copy is replacing is refused
+    // (#342): what, why, what next.
+    static std::string readRefusalSentence(const std::string &purpose = "restore")
     {
+        if (purpose == "clone") {
+            return "Seabass is copying a library onto this stick right now, so nothing on it is read until the "
+                   "copy is done. Open it again then.";
+        }
         return "Seabass is restoring a backup to this stick right now, so nothing on it is read until the "
                "restore is done. Open it again then.";
     }
@@ -235,6 +242,10 @@ public:
         if (purpose == "restore-source") {
             return "Seabass is restoring a backup from this stick right now, so nothing is written to it meanwhile. "
                    "Try again when the restore is done.";
+        }
+        if (purpose == "clone") {
+            return "Seabass is copying a library onto this stick right now, so nothing else is written to it. "
+                   "Try again when the copy is done.";
         }
         return "Seabass is backing up this stick right now, so nothing is written to it meanwhile. "
                "Try again when the backup is done.";

@@ -86,7 +86,14 @@ public:
     // write included.
     void releaseNothingWritten();
     bool held() const { return !m_held.isEmpty(); }
-    // Whether this hold has a stick in StickJobGate (a backup or a restore).
+    // After acquire(), for a copy onto the stick at `root` (#623): it
+    // replaces that stick's files under any reader, as a restore does, so
+    // the player lets go of a song from there and nothing on it is read
+    // until this hold is over. Its other stick stays readable. It is no
+    // backup or restore: those may run beside it, on other sticks.
+    void refuseReadsForCopyOnto(const QString &root);
+    // Whether this hold has a stick in StickJobGate (a backup, a restore,
+    // or the target of a copy).
     bool holdsStickJob() const { return m_job.active(); }
 
     // The locks held, handed to a new hold; this one holds none after.

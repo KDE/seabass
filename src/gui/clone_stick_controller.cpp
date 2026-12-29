@@ -28,6 +28,7 @@
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/engine/engine_restore_check.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 #include "gui/qt_path.hpp"
@@ -505,6 +506,7 @@ void CloneStickController::start(bool exact)
         }
         return;
     }
+    m_writeHold.refuseReadsForCopyOnto(m_targetRoot);
     m_copyFrom = registry->holdCopyFrom(sourceId, m_sourceRoot, m_sourceLabel);
     setErrorMessage({});
     setStatusMessage({});
@@ -521,7 +523,12 @@ void CloneStickController::start(bool exact)
     options.exact = exact;
     options.cancel = m_cancel;
     options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
-    options.libraryCheck = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary);
+    // It reads the target, which every other reader keeps off (#623).
+    options.libraryCheck = [check = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary)](
+                               const std::filesystem::path &root) {
+        const infrastructure::StickJobGate::OwnReads ownReads;
+        return check(root);
+    };
     options.targetLabel = m_targetLabel.toStdString();
     const QString flushKey = FailedFlushStore::keyFor(m_targetIdAtRead, m_targetRoot);
     const QString targetRoot = m_targetRoot;

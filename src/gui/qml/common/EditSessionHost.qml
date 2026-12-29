@@ -77,7 +77,8 @@ Item {
         return holds >= 0 ? reg.jobRefusal(String(internal.session.libraryId), "save") : "";
     }
     // "backup", "backup-archive" (a backup writes its archive onto this
-    // stick, #371), "restore" or "restore-source" while saveLockedText says so.
+    // stick, #371), "restore", "restore-source" or "clone"
+    // (a library is copied onto this stick) while saveLockedText says so.
     readonly property string saveLockedKind: {
         const reg = host.registry;
         if (host.saveLockedText.length === 0 || typeof reg.stickJobKind !== "function") {
@@ -575,7 +576,8 @@ Item {
             blockedToolTip: host.saveBlockedToolTip
             held: host.saveHeld
             lockedText: host.saveLockedText
-            lockedLabel: host.saveLockedKind.startsWith("backup") ? "Waits for the backup" : "Waits for the restore"
+            lockedLabel: host.saveLockedKind.startsWith("backup") ? "Waits for the backup"
+                : host.saveLockedKind === "clone" ? "Waits for the copy" : "Waits for the restore"
             asksFirst: host.asksBeforeSave
             onBlockedClicked: host.saveBlockedClicked()
             onSaveAsked: {

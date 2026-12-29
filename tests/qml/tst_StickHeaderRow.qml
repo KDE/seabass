@@ -701,6 +701,26 @@ TestCase {
         compare(named(row, "ejectButton").opacity, 1, "Eject on again");
         verify(Qt.colorEqual(named(row, "ejectButton").iconColor, Theme.text), "its normal icon");
     }
+    // A copy onto the stick (#623): its badge, and Eject in the words of a copy.
+    function test_zy_aCopyOntoTheStickSaysSo() {
+        const source = controllerFixture.jobStick("ROWFROM");
+        const root = controllerFixture.jobStick("ROWONTO");
+        const row = makeRow(makeStick({label: "ROWONTO", mountPoint: root, libraryId: "lib-rowonto"}),
+                            {editRegistry: EditSessionRegistry});
+        const from = makeRow(makeStick({label: "ROWFROM", mountPoint: source, libraryId: "lib-rowfrom",
+                                        devicePath: "/dev/sdc1"}), {editRegistry: EditSessionRegistry});
+        verify(controllerFixture.holdCopyOnto(source, root), "the copy's hold is taken");
+        try {
+            tryCompare(named(row, "stickJobBadge"), "visible", true, 5000);
+            compare(named(row, "stickJobBadge").label, "Copying onto it");
+            compare(row.ejectToolTip, "Seabass is copying a library onto COPYONTO right now. Eject it when the copy "
+                    + "is done, or cancel the copy first.");
+            compare(named(from, "stickJobBadge").visible, false, "the stick it reads has no badge");
+        } finally {
+            controllerFixture.releaseStickJob(root);
+        }
+        tryCompare(named(row, "stickJobBadge"), "visible", false, 5000, "gone with the copy");
+    }
     // Every other hold on the stick (#371), held as its controller holds
     // it: Eject waits with the same greyed look, saying what runs and what
     // to do next, and no badge is shown (the badge is for a backup or a
