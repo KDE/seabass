@@ -358,6 +358,12 @@ private:
 
     std::vector<Track> engine;  // without streaming rows
     RekordboxBaseline now;      // rekordbox now, in the baseline's shape
+    // rekordbox's playlists, as `now` has them: one Seabass renamed or moved
+    // that the export still has where it was (#562) under the name Engine
+    // and the record have, so nothing of it is a rename and what rekordbox
+    // did to it goes into Engine's. Their ids.
+    std::vector<PlaylistInfo> rekordboxPlaylists;
+    std::set<std::uint32_t> namedAsHere;
     std::map<std::string, const Track *> rByKey;
     std::map<std::string, std::vector<const Track *>> eByKey;
     std::set<std::string> duplicateKeys;
@@ -533,7 +539,7 @@ private:
     // reader gave them and they spell its path; else empty.
     std::vector<std::string> ownTitles(const BaselinePlaylist &playlist) const
     {
-        for (const auto &info : in.rekordboxPlaylists) {
+        for (const auto &info : rekordboxPlaylists) {
             if (info.id == playlist.id && info.path == playlist.path && !info.titles.empty()
                 && joined(info.titles, info.titles.size()) == info.path) {
                 return info.titles;
@@ -548,11 +554,16 @@ private:
     // where the record's paths do not nest that way.
     std::vector<std::string> recordedTitles(const BaselinePlaylist &b) const
     {
+        return base ? titlesIn(*base, b) : std::vector<std::string>();
+    }
+
+    static std::vector<std::string> titlesIn(const RekordboxBaseline &tree, const BaselinePlaylist &b)
+    {
         std::vector<const BaselinePlaylist *> chain;
         const BaselinePlaylist *at = &b;
-        for (std::size_t steps = 0; at && steps <= (base ? base->playlists.size() : 0); ++steps) {
+        for (std::size_t steps = 0; at && steps <= tree.playlists.size(); ++steps) {
             chain.push_back(at);
-            at = at->parentId != 0 && base ? base->findPlaylist(at->parentId) : nullptr;
+            at = at->parentId != 0 ? tree.findPlaylist(at->parentId) : nullptr;
         }
         if (chain.empty() || at || chain.back()->parentId != 0) {
             return {};
@@ -604,7 +615,7 @@ private:
     // holds one, by its own titles (never by the path they spell).
     bool rekordboxHasOrHad(const std::vector<std::string> &titles) const
     {
-        for (const auto &info : in.rekordboxPlaylists) {
+        for (const auto &info : rekordboxPlaylists) {
             if (info.titles == titles) {
                 return true;
             }
@@ -846,6 +857,52 @@ private:
         return titles.empty() ? leafName(path) : titles.back();
     }
 
+    void nameWhatSeabassRenamed()
+    {
+        rekordboxPlaylists = in.rekordboxPlaylists;
+        if (!base) {
+            return;
+        }
+        // Not one that Engine has back under rekordbox's name.
+        std::set<std::string> inEngine;
+        for (const auto &playlist : in.enginePlaylists) {
+            inEngine.insert(playlist.path);
+        }
+        std::set<std::uint32_t> back;
+        for (const auto &playlist : now.playlists) {
+            const BaselinePlaylist *b = base->findPlaylist(playlist.id);
+            if (b && inEngine.count(playlist.path) && !inEngine.count(b->path)) {
+                back.insert(playlist.id);
+            }
+        }
+        namedAsHere = nameAsHere(now, *base, back);
+        if (namedAsHere.empty()) {
+            return;
+        }
+        std::map<std::uint32_t, std::size_t> infoAt;
+        for (std::size_t i = 0; i < rekordboxPlaylists.size(); ++i) {
+            infoAt.emplace(rekordboxPlaylists[i].id, i);
+        }
+        const bool titles = std::any_of(rekordboxPlaylists.begin(), rekordboxPlaylists.end(),
+                                        [](const PlaylistInfo &info) { return !info.titles.empty(); });
+        for (const auto &playlist : now.playlists) {
+            const auto [at, fresh] = infoAt.emplace(playlist.id, rekordboxPlaylists.size());
+            if (fresh) {
+                rekordboxPlaylists.emplace_back();  // a folder Seabass made
+                rekordboxPlaylists.back().id = playlist.id;
+                rekordboxPlaylists.back().folder = playlist.folder;
+            }
+            PlaylistInfo &info = rekordboxPlaylists[at->second];
+            if (!fresh && info.path == playlist.path && info.parentId == playlist.parentId) {
+                continue;
+            }
+            info.path = playlist.path;
+            info.parentId = playlist.parentId;
+            info.name = titleOf(now, playlist);
+            info.titles = titles ? titlesIn(now, playlist) : std::vector<std::string>();
+        }
+    }
+
     void index()
     {
         engine.reserve(in.engine.size());
@@ -858,6 +915,7 @@ private:
             in.rekordbox, in.rekordboxPlaylists, in.currentSequence,
             [&](const std::string &p) { return relativeOf(p); },
             [&](const std::string &p) { return in.pathKeyOf ? in.pathKeyOf(p) : p; });
+        nameWhatSeabassRenamed();
         for (const auto &track : in.rekordbox) {
             const std::string key = keyOf(track);
             if (!key.empty()) {
@@ -945,7 +1003,7 @@ private:
         }
 
         // rekordbox's titles first: a create spells rekordbox's path.
-        for (const auto &playlist : in.rekordboxPlaylists) {
+        for (const auto &playlist : rekordboxPlaylists) {
             if (!playlist.titles.empty() && joined(playlist.titles, playlist.titles.size()) == playlist.path) {
                 titlesAt.emplace(playlist.path, playlist.titles);
             }
@@ -2303,10 +2361,17 @@ private:
         }
 
         EngineUpdateConflict conflict;
+        std::string why = "rekordbox has " + count + " playlists spelled " + quoted(leafOf(path)) + " here";
+        for (const BaselinePlaylist *p : group) {
+            const auto renamed = namedAsHere.count(p->id) ? renamedHere(*base, p->id) : std::nullopt;
+            if (renamed && renamed->was.title != ownLeaf(*p)) {
+                why = "rekordbox has a playlist " + quoted(leafOf(path)) + ", the name you gave its "
+                    + quoted(renamed->was.title) + " in Seabass";
+                break;
+            }
+        }
         conflict.header = makeHeader(key, false, true, EngineUpdateReason::RekordboxPathShared,
-                                     "rekordbox has " + count + " playlists spelled " + quoted(leafOf(path))
-                                         + " here; " + engineName + " can hold one at this path",
-                                     state, parentDeps);
+                                     why + "; " + engineName + " can hold one at this path", state, parentDeps);
         // Their tracks in rekordbox order, the first list's first: the
         // row's details say which go where.
         if (engineHas) {
@@ -2365,9 +2430,14 @@ private:
             std::sort(group.begin(), group.end(),
                       [](const BaselinePlaylist *a, const BaselinePlaylist *b) { return a->id < b->id; });
             if (base && countAt(path) <= 1) {
+                // The one Seabass gave the name first (#562): Engine's is it,
+                // also where another came to be recorded there.
+                const bool one = std::any_of(group.begin(), group.end(), [&](const BaselinePlaylist *p) {
+                    return namedAsHere.count(p->id) > 0;
+                });
                 for (const BaselinePlaylist *p : group) {
                     const BaselinePlaylist *b = base->findPlaylist(p->id);
-                    if (b && b->path == path) {
+                    if (b && b->path == path && (!one || namedAsHere.count(p->id))) {
                         pairedAt[path] = p;
                         break;
                     }
