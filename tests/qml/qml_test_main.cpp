@@ -175,6 +175,28 @@ public:
         }
     }
     Q_INVOKABLE QString libraryWithMissingImages(const QString &fromLibrary) { return copy(fromLibrary, true); }
+    // Every file under the library and what is in it, as one value: two
+    // that are the same say that nothing was written in between.
+    Q_INVOKABLE QString contentsOf(const QString &library) const
+    {
+        QStringList files;
+        for (const auto &entry : std::filesystem::recursive_directory_iterator(seabass::gui::pathFromQString(library))) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            const QString path = seabass::gui::pathToQString(entry.path());
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) {
+                qWarning() << "contentsOf: cannot read" << path;
+                return {};
+            }
+            QCryptographicHash hash(QCryptographicHash::Sha1);
+            hash.addData(&file);
+            files << path + QLatin1Char(' ') + QString::fromLatin1(hash.result().toHex());
+        }
+        files.sort();
+        return files.join(QLatin1Char('\n'));
+    }
 
     // The same, and then `emptyRows` of the art rows emptied outright, so
     // the library carries a missing-image fault and a hash-less-row fault

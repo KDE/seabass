@@ -302,6 +302,96 @@ TestCase {
         verify(button !== null && button.visible, "the copy that makes them label-proof is offered");
     }
 
+    // A save needs to know what the page read of the library (#627), so the
+    // repair is saved here too, each way the page is opened: by itself, and
+    // from Library Health, whose list has done the reading.
+    function stagedRepair(row) {
+        const embed = row.button === "embedCoverArtButton";
+        const library = embed ? artworkFixture.libraryOnItsPlayerStick(testCase.fixtureEngineRoot)
+                              : artworkFixture.libraryWithRepairableArt(testCase.fixtureEngineRoot);
+        verify(library.length > 0, "the fixture library must be built");
+        const properties = {};
+        if (row.fromTheList) {
+            const list = createTemporaryObject(hubControllerComponent, testCase);
+            list.scan("", library);
+            tryVerify(() => !list.busy, 300000, "the list's scan must finish");
+            properties.sharedController = list;
+        }
+        if (embed) {
+            testCase.playerStickLibrary = library;
+        } else {
+            testCase.repairableLibrary = library;
+        }
+        const page = createTemporaryObject(embed ? playerStickPageComponent : repairablePageComponent, testCase, properties);
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the scan must finish");
+        compare(controller.artworkError, "");
+        const count = embed ? controller.artworkPlayerOnlyCount : controller.artworkRepairableCount;
+        verify(count > 0, "there are covers to write");
+        const button = findChild(page, row.button);
+        verify(button !== null && button.visible, "the fix is offered");
+        button.clicked();
+        compare(controller.artworkRepairStaged, true, "it is staged");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(library));
+        verify(session !== null && session.pendingCount === count, "one change for each cover");
+        return {library: library, controller: controller, session: session, count: count};
+    }
+
+    function saveAndWait(session) {
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 300000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        return summary;
+    }
+
+    function test_theRepairIsSaved_data() {
+        return [
+            {tag: "the page by itself", button: "fixCoverArtButton", fromTheList: false},
+            {tag: "from Library Health", button: "fixCoverArtButton", fromTheList: true},
+            {tag: "covers copied into the library", button: "embedCoverArtButton", fromTheList: false}
+        ];
+    }
+
+    function test_theRepairIsSaved(row) {
+        const t = stagedRepair(row);
+        const readable = t.controller.artworkReadableCount;
+        const repairable = t.controller.artworkRepairableCount;
+        const summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(summary.written, t.count, "every cover was written: " + JSON.stringify(summary));
+        compare(t.session.pendingCount, 0);
+        // The numbers come from the library, read again after the save.
+        tryVerify(() => !t.controller.busy && t.controller.artworkTracksWithArt > 0, 300000, "the rescan finishes");
+        compare(t.controller.artworkRepairableCount, 0, "nothing is left to repair");
+        compare(t.controller.artworkPlayerOnlyCount, 0, "and no cover depends on the stick's name");
+        compare(t.controller.artworkReadableCount, readable + repairable, "a player finds them now");
+    }
+
+    function test_theRepairIsNotSavedOverAnotherProgramsWork_data() {
+        return [
+            {tag: "the page by itself", button: "fixCoverArtButton", fromTheList: false},
+            {tag: "from Library Health", button: "fixCoverArtButton", fromTheList: true}
+        ];
+    }
+
+    function test_theRepairIsNotSavedOverAnotherProgramsWork(row) {
+        const t = stagedRepair(row);
+        const read = artworkFixture.contentsOf(t.library);
+        verify(artworkFixture.setOnlyHotCue(t.library, 1, 1234.0), "a player sets a cue");
+        const before = artworkFixture.contentsOf(t.library);
+        verify(before.length > 0 && before !== read, "precondition: the library changed");
+        const summary = saveAndWait(t.session);
+        verify(summary.error.indexOf("the Engine DJ library has changed on the stick since Seabass read it") >= 0
+               && summary.error.indexOf("Nothing was written") >= 0, "refused, and why: " + summary.error);
+        verify(artworkFixture.contentsOf(t.library) === before, "nothing was written, no picture either");
+        compare(t.session.pendingCount, t.count, "still staged");
+        EditSessionRegistry.dropChangedStick();
+        compare(t.controller.artworkRepairStaged, false, "dropped when asked to");
+    }
+
     // "Press Save to write it to the stick" is only true while something is
     // waiting to be saved. It used to be set once and left there, so a page
     // whose work had already landed -- or been taken back -- went on telling
