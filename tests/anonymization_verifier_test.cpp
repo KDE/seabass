@@ -492,7 +492,7 @@ int main(int argc, char **argv)
     {
         const fs::path engineDb = copy / "engine" / "Database2" / "m.db";
         const fs::path oneLibrary = copy / "rekordbox" / "rekordbox" / "exportLibrary.db";
-        const auto problemsWith = [&](const fs::path &file, const std::function<void()> &plant) {
+        const auto checkedWith = [&](const fs::path &file, const std::function<void()> &plant) {
             const fs::path pristine = root / "database.pristine";
             fs::copy_file(file, pristine, fs::copy_options::overwrite_existing);
             plant();
@@ -502,39 +502,61 @@ int main(int argc, char **argv)
                 std::error_code sideEc;
                 fs::remove(pathFromUtf8(pathToUtf8(file) + side), sideEc);
             }
-            assert(!v.ok);
             assert(!mentions(v.problems, "Plantedword") && "the report does not repeat the name");
+            return v;
+        };
+        const auto problemsWith = [&](const fs::path &file, const std::function<void()> &plant) {
+            const auto v = checkedWith(file, plant);
+            assert(!v.ok);
             return v.problems;
         };
-        const auto inEngine = [&](const std::string &sql) {
+        // How many rows have the word: a statement that changed none, a table
+        // of the test library being empty, plants nothing.
+        const auto plantedRows = [](const std::string &table, const std::string &column) {
+            return "SELECT count(*) FROM " + table + " WHERE " + column + " = 'Plantedword'";
+        };
+        const auto inEngine = [&](const std::string &table, const std::string &column, const std::string &sql) {
             return problemsWith(engineDb, [&] {
                 sqlite3 *handle = nullptr;
                 assert(sqlite3_open(pathToUtf8(engineDb).c_str(), &handle) == SQLITE_OK);
                 const int done = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, nullptr);
                 assert(done == SQLITE_OK);
                 static_cast<void>(done);
+                sqlite3_stmt *rows = nullptr;
+                assert(sqlite3_prepare_v2(handle, plantedRows(table, column).c_str(), -1, &rows, nullptr) == SQLITE_OK);
+                assert(sqlite3_step(rows) == SQLITE_ROW && sqlite3_column_int(rows, 0) > 0 && "the word is planted");
+                sqlite3_finalize(rows);
                 sqlite3_close(handle);
             });
         };
-        const auto inOneLibrary = [&](const std::string &sql) {
+        const auto inOneLibrary = [&](const std::string &table, const std::string &column, const std::string &sql) {
             return problemsWith(oneLibrary, [&] {
                 infrastructure::onelibrary::SqlCipherLibrary lib;
                 infrastructure::onelibrary::SqlCipherDb db(lib, pathToUtf8(oneLibrary), /*readOnly=*/false);
                 db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(pathToUtf8(oneLibrary)));
                 db.exec(sql);
+                infrastructure::onelibrary::SqlCipherStatement rows(db, plantedRows(table, column));
+                assert(rows.step() && rows.columnInt64(0) > 0 && "the word is planted");
             });
         };
-        assert(mentions(inEngine("UPDATE Track SET composer = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
+        assert(mentions(inEngine("Track", "composer",
+                                 "UPDATE Track SET composer = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
                         "Track.composer"));
-        assert(mentions(inEngine("UPDATE Track SET album = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
+        assert(mentions(inEngine("Track", "album",
+                                 "UPDATE Track SET album = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
                         "Track.album"));
-        assert(mentions(inEngine("CREATE TABLE NewInEngine (word BLOB); INSERT INTO NewInEngine VALUES ('Plantedword');"),
+        assert(mentions(inEngine("NewInEngine", "word",
+                                 "CREATE TABLE NewInEngine (word BLOB); INSERT INTO NewInEngine VALUES ('Plantedword');"),
                         "NewInEngine.word"));
-        assert(mentions(inOneLibrary("UPDATE artist SET nameForSearch = 'Plantedword' "
+        assert(mentions(inOneLibrary("artist", "nameForSearch",
+                                     "UPDATE artist SET nameForSearch = 'Plantedword' "
                                      "WHERE artist_id = (SELECT max(artist_id) FROM artist)"),
                         "artist.nameForSearch"));
-        assert(mentions(inOneLibrary("UPDATE property SET deviceName = 'Plantedword'"), "property.deviceName"));
-        assert(mentions(inOneLibrary("ALTER TABLE genre ADD COLUMN newWord varchar DEFAULT 'Plantedword'"), "genre.newWord"));
+        assert(mentions(inOneLibrary("property", "deviceName", "UPDATE property SET deviceName = 'Plantedword'"),
+                        "property.deviceName"));
+        assert(mentions(inOneLibrary("genre", "newWord",
+                                     "ALTER TABLE genre ADD COLUMN newWord varchar DEFAULT 'Plantedword'"),
+                        "genre.newWord"));
         const auto unread = problemsWith(oneLibrary, [&] {
             std::ofstream(oneLibrary, std::ios::binary | std::ios::trunc) << std::string(8192, '\x01');
         });
@@ -542,7 +564,7 @@ int main(int argc, char **argv)
         assert(!mentions(unread, pathToUtf8(root)) && "nor the folder it is in");
         // A key and a colour in export.pdb the same way.
         const auto inExportPdb = [&](const std::string &usual, const std::string &own) {
-            return problemsWith(pdb, [&] {
+            return checkedWith(pdb, [&] {
                 std::string bytes;
                 {
                     std::ifstream in(pdb, std::ios::binary);
@@ -554,9 +576,11 @@ int main(int argc, char **argv)
                 std::ofstream(pdb, std::ios::binary | std::ios::trunc) << bytes;
             });
         };
-        assert(mentions(inExportPdb("\x09" "Abm", "\x09" "Zed"), "key.name"));
-        assert(mentions(inExportPdb("\x0f" "Orange", "\x0f" "Sunset"), "color.name"));
-        assert(!mentions(inExportPdb("\x0f" "Orange", "\x0f" "Colour"), "color.name") && "as the anonymizer cuts it");
+        assert(mentions(inExportPdb("\x09" "Abm", "\x09" "Zed").problems, "key.name"));
+        assert(mentions(inExportPdb("\x0f" "Orange", "\x0f" "Sunset").problems, "color.name"));
+        // What the anonymizer cuts a colour to: nothing else is wrong with this
+        // export, so it passes whole.
+        assert(inExportPdb("\x0f" "Orange", "\x0f" "Colour").ok && "as the anonymizer cuts it");
         // And one name in each list that is all placeholders, whether a track
         // is in it or not.
         using infrastructure::rekordbox::PdbRowWriter;
