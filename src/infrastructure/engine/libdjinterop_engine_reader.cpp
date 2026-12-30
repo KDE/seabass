@@ -20,6 +20,7 @@
 #include "infrastructure/paths/track_path_hook.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/sqlite_pending_journal.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 #include <algorithm>
@@ -492,7 +493,10 @@ void takeRekordboxCovers(std::vector<domain::Track> &tracks, const std::unordere
         reader.setTolerateDamagedEntries(true);
         takeFrom(reader, "export.pdb");
     }
-    if (!without.empty() && std::filesystem::exists(pioneer / "rekordbox" / "exportLibrary.db", ec)) {
+    // Not one that holds an unfinished save: opening it would roll that back,
+    // which is for whoever reads that library, not for a look at its covers.
+    const std::filesystem::path oneLibrary = pioneer / "rekordbox" / "exportLibrary.db";
+    if (!without.empty() && std::filesystem::exists(oneLibrary, ec) && !hasPendingJournal(oneLibrary)) {
         onelibrary::OneLibraryReader reader(pathToUtf8(pioneer));
         takeFrom(reader, "exportLibrary.db");
     }
